@@ -1,20 +1,70 @@
-// ==UserScript==
+﻿// ==UserScript==
 // @name         dlsite title reformat
 // @namespace    https://github.com/x94fujo6rpg/SomeTampermonkeyScripts
-// @updateURL    https://github.com/x94fujo6rpg/SomeTampermonkeyScripts/raw/master/dlsite_title_reformat.user.js
-// @downloadURL  https://github.com/x94fujo6rpg/SomeTampermonkeyScripts/raw/master/dlsite_title_reformat.user.js
-// @version      0.92
+// @version      0.93.4
 // @description  remove title link / remove excess text / custom title format / click button to copy
 // @author       x94fujo6
 // @match        https://www.dlsite.com/*
+// @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @updateURL    https://github.com/x94fujo6rpg/SomeTampermonkeyScripts/raw/master/dlsite_title_reformat.user.js
+// @downloadURL  https://github.com/x94fujo6rpg/SomeTampermonkeyScripts/raw/master/dlsite_title_reformat.user.js
 // ==/UserScript==
-/* jshint esversion: 9 */
-
+﻿/* jshint esversion: 9 */
+// ---------------------------------------------------------------------------
+// v0.93 - adapt to DLsite's 2026 Nuxt-rendered pages
+//
+// The site migrated the product page away from the old server-rendered markup
+// (and away from the inline `var contents = {...}` global) to Nuxt SSR.
+// Everything that read `contents`, `#work_maker`, `#work_right_inner`,
+// `.work_tracklist`, `.main_genre` or `#_link_RJ...` therefore stopped working.
+//
+// This version keeps the formatting engine and the settings UI identical and
+// rewrites only the site adapters. Old selectors are still tried last, so the
+// script keeps working if a page is served by the legacy renderer (touch site,
+// A/B rollback, ...).
+// ---------------------------------------------------------------------------
 (function () {
     'use strict';
-    let debug = true;
+
+    const SCRIPT = '[dlsite title reformat]';
+    const VERSION = '0.93.4';
+    const debug = /[?&]dtr_debug=1/.test(location.search);
+
+    //----------------------------------------------------- settings (same keys as 0.92)
+    const key_format = "format_seting";
+    const key_adv = "format_adv";
+    const key_f2h = "format_f2h";
+    const key_show_ot = "format_show_ot";
+    const key_show_ft = "format_show_ft";
+    const key_sep = "format_sep";
+
+    const default_format = "%id% %title_formatted%";
+    const default_adv = false;
+    const default_f2h = true;
+    const default_half = "1234567890()[]{}~!@#$%^&_+-=;':,.()~";
+    const default_full = "１２３４５６７８９０（）［］｛｝～！＠＃＄％︿＆＿＋－＝；’：，．（）〜";
+    const default_show_ot = true;
+    const default_show_ft = true;
+    const default_sep = "、";
+
+    const GM_get = (k, d) => {
+        try { return (typeof GM_getValue === "function") ? GM_getValue(k, d) : d; } catch (e) { return d; }
+    };
+    const GM_set = (k, v) => {
+        try { if (typeof GM_setValue === "function") GM_setValue(k, v); } catch (e) { /* ignore */ }
+    };
+
+    let setting_format = GM_get(key_format, default_format);
+    let setting_adv = GM_get(key_adv, default_adv);
+    let setting_f2h = GM_get(key_f2h, default_f2h);
+    let setting_half = default_half;
+    let setting_full = default_full;
+    let setting_show_ot = GM_get(key_show_ot, default_show_ot);
+    let setting_show_ft = GM_get(key_show_ft, default_show_ft);
+    let setting_sep = GM_get(key_sep, default_sep);
+
     let formatted_data = {
         id: "",
         title_original: "",
@@ -34,48 +84,14 @@
         tags: "",
     };
     let data_list = Object.keys(formatted_data);
-    let updateid;
+
     const forbidden = `<>:"/|?*\\`;
     const replacer = `＜＞：”／｜？＊＼`;
-    //-----------------------------------------------------
-    const key_format = "format_seting";
-    const key_adv = "format_adv";
-    const key_f2h = "format_f2h";
-    const key_half = "format_falf";
-    const key_full = "format_full";
-    const key_show_ot = "format_show_ot";
-    const key_show_ft = "format_show_ft";
-    const key_sep = "format_sep";
-    //-----------------------------------------------------
-    const default_format = "%id% %title_formatted%";
-    const default_adv = false;
-    const default_f2h = true;
-    const default_half = "1234567890()[]{}~!@#$%^&_+-=;':,.()~";
-    const default_full = "１２３４５６７８９０（）［］｛｝～！＠＃＄％︿＆＿＋－＝；’：，．（）〜";
-    const default_show_ot = true;
-    const default_show_ft = true;
-    const default_sep = "、";
-    //-----------------------------------------------------
-    let setting_format = GM_getValue(key_format, default_format);
-    let setting_adv = GM_getValue(key_adv, default_adv);
-    let setting_f2h = GM_getValue(key_f2h, default_f2h);
-    let setting_half = default_half;
-    let setting_full = default_full;
-    let setting_show_ot = GM_getValue(key_show_ot, default_show_ot);
-    let setting_show_ft = GM_getValue(key_show_ft, default_show_ft);
-    let setting_sep = GM_getValue(key_sep, default_sep);
-    //-----------------------------------------------------
-    debug_msg("load setting");
-    debug_msg(`${key_format}: ${setting_format}`);
-    debug_msg(`${key_adv}: ${setting_adv}`);
-    debug_msg(`${key_f2h}: ${setting_f2h}`);
-    debug_msg(`${key_show_ot}: ${setting_show_ot}`);
-    debug_msg(`${key_show_ft}: ${setting_show_ft}`);
-    debug_msg(`${key_sep}: ${setting_sep}`);
-    //-----------------------------------------------------
+
+    //----------------------------------------------------- formatting engine (unchanged from 0.92)
     const container_list = [
         "()", "[]", "{}", "（）", "<>",
-        "［］", "｛｝", "【】", "『』", "《》", "〈〉", "「」"
+        "［］", "｛｝", "【】", "『』", "《》", "〈〉", "「」",
     ];
     const regesc = t => t.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
     const [container_start, container_end] = extracContainer();
@@ -86,119 +102,119 @@
     const reg_ascii = /[\x00-\x7F]/g;
     const reg_until_number = /[^\d]*[\d]+/;
     const reg_time = new RegExp(`[${regesc(container_start)}]*(\\d+:\\d+|約\\d*時*間*\\d+分\\d*秒*|合*計*\\d+分\\d+秒|\\d+時間\\d+分\\d*秒*)[${regesc(container_end)}]*`, "g");
-    /*
-        \u0021-\u002f   !"#$%&'()*+,-./
-        \u003a-\u0040   :;<=>?@
-        \u005b-\u0060   [\]^_`
-        \u007b-\u007e   {|}~
-        \uff5f-\uff63   ｟｠｡｢｣
-    */
     const reg_non_word_at_start = /^[\u0021-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007e\uff5f-\uff63　\s]/;
-    const reg_text_start = /^(トラック|track)/;
+    const reg_text_start = /^(銉堛儵銉冦偗|track)/;
     const reg_non_track = /(?<=[mM][pP]|[kK][uU])\d+|\d*\.*\d+(?=[kK][bB]|[kK][hH][zZ]|[bB][iI][tT]|[dD][iI][oO])/g;
     const reg_non_track2 = /([mM][pP]|[kK][uU])\d+|\d*\.*\d+([kK][bB]|[kK][hH][zZ]|[bB][iI][tT]|[dD][iI][oO])/g;
     const max_depth = 10;
-    debug_msg("container_start | ", container_start);
-    debug_msg("container_end | ", container_end);
-    debug_msg("reg_container | ", reg_container);
-    debug_msg("reg_excess | ", reg_excess);
-    debug_msg("reg_time | ", reg_time);
 
-    window.document.body.onload = main();
+    //----------------------------------------------------- tiny DOM helpers
+    const qs = (sel, root) => (root || document).querySelector(sel);
+    const qsa = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+    const text = el => (el ? (el.textContent || "") : "");
+    const clean = el => text(el).replace(reg_muti_blank, " ").trim();
+    const num = v => (Number.isFinite(+v) ? +v : 0);
 
-    async function main() {
-        let
-            link = window.location.href,
-            match_list = [
-                "/circle/profile/",
-                "/fsr",
-                "/genres/works",
-            ];
-        await wait_tab();
-        if (link.includes("/product_id/")) {
-            myCss();
-            productHandler();
-            fix_switch_link();
-            return debug_msg(productHandler.name);
-        }
-        if (match_list.some(key => link.includes(key))) {
-            myCss();
-            waitHTML(".display_normal,.display_block", () => searchHandler());
-            fix_switch_link();
-            return debug_msg("match link");
-        }
-        if (link.includes("/announce/list")) {
-            debug_msg("announce list");
-            return wait_for_fav();
-        }
-        return debug_msg("not in support list");
+    function debug_msg(...any) {
+        if (debug) console.log(SCRIPT, ...any);
     }
 
-    function wait_tab() {
-        return new Promise(resolve => {
-            if (document.visibilityState === "visible") return resolve();
-            debug_msg("tab in background, script paused");
-            document.addEventListener("visibilitychange", () => {
-                if (document.visibilityState === "visible") { debug_msg("script unpaused"); return resolve(); }
-            });
-        });
+    // A single always-on line so "did the script even run here" is answerable
+    // without guessing. Everything else stays quiet unless ?dtr_debug=1.
+    let reported = {};
+    function reportOnce(key, detail) {
+        if (reported[key]) return;
+        reported[key] = true;
+        if (detail === undefined) console.log(SCRIPT, key);
+        else console.log(SCRIPT, key, detail);
     }
 
-    function wait_for_fav(max_retry = 10) {
-        let
-            list = document.querySelector(".n_worklist"),
-            ck = [...list.children].every(item => item.querySelector(".work_sales_info") ? true : false);
-        if (max_retry <= 0) return debug_msg(`max retries exceeded, abort`);
-        if (!ck) return retry();
-        debug_msg(`found fav`);
-        return setTimeout(sort_ann_list, 1500);
-        function retry() {
-            debug_msg(`wait for ele, retry ${max_retry}`);
-            setTimeout(() => wait_for_fav(--max_retry), 1000);
+    function warn(e) {
+        console.warn(SCRIPT, "error:", e && e.message ? e.message : e);
+    }
+
+    // Legacy pages keep the old CSS but the markers are gone; helpers below
+    // therefore always try the modern selector first and fall back to the old.
+    function firstNode(...selectors) {
+        for (const sel of selectors) {
+            if (!sel) continue;
+            const el = qs(sel);
+            if (el) return el;
+        }
+        return null;
+    }
+
+    //----------------------------------------------------- boot
+    // Always defer by one task. With @run-at document-idle (the default) the
+    // script body is evaluated while the page is already "complete", so calling
+    // boot() synchronously here would run every top-level `const` declared
+    // further down in the temporal dead zone ("Cannot access 'KEYS' before
+    // initialization"). Deferring also keeps us behind the initial parse.
+    function scheduleBoot() {
+        setTimeout(() => {
+            try { boot(); } catch (e) { warn(e); }
+        }, 0);
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", scheduleBoot, { once: true });
+    } else {
+        scheduleBoot();
+    }
+
+    function boot() {
+        try {
+            const link = location.href;
+            if (!document.body) return;
+            reportOnce("loaded", `v${VERSION} on ${location.pathname}`);
+
+            // only the work detail page, not cart / wishlist / announce pages that
+            // happen to carry the same product_id in the query
+            if (/\/work\/=\/product_id\//.test(link) && !/\/announce\//.test(link)) {
+                myCss();
+                whenReady(() => !!(document.getElementById("work_name") || qs(".c-productInfo__item")), () => {
+                    try { productHandler(); } catch (e) { warn(e); }
+                });
+                fix_switch_link();
+                return;
+            }
+            if (/\/announce\/list/.test(link)) {
+                reportOnce("announce page");
+                wait_for_fav();
+                return;
+            }
+            if (/\/fsr|\/genres\/works|\/circle\/profile|\/works\/type|\/works\//.test(link)) {
+                myCss();
+                whenReady(() => !!qs("[data-list_item_product_id]"), () => {
+                    try { searchHandler(); } catch (e) { warn(e); }
+                });
+                fix_switch_link();
+                return;
+            }
+            reportOnce("not in support list", location.pathname);
+        } catch (e) {
+            warn(e);
         }
     }
 
-    function sort_ann_list() {
-        let
-            container = document.querySelector(".n_worklist"),
-            item = container.querySelectorAll("div.n_worklist_item"),
-            data = [], no_fav = item.length,
-            likes = 0,
-            type = "unknown";
-        data = [...item].map(i => {
-            likes = i.querySelector(".work_sales_info>div>span");
-            type = i.querySelector(".work_category");
-            if (!likes) no_fav++;
-            return {
-                item: i,
-                likes: likes ? parseInt(likes.textContent) : 0,
-                type: type ? [...type.classList].pop() : "_unknown",
-            };
-        });
-        data = sort_by(data, "likes");
-        data = sort_by(data, "type");
-        data.forEach(i => container.appendChild(i.item));
+    function warn(e) {
+        console.warn(SCRIPT, "error:", e && e.message ? e.message : e);
     }
 
-    function sort_by(data, key = "", dec = true) {
-        if (dec) {
-            return data.sort((a, b) => s(b[key], a[key]));
-        } else {
-            return data.sort((a, b) => s(a[key], b[key]));
-        }
-        function s(a, b) {
-            if (a < b) return -1;
-            if (a > b) return 1;
-            return 0;
-        }
+    function whenReady(test, run, { interval = 250, timeout = 10000, tries = 0 } = {}) {
+        if (test()) { run(); return; }
+        if (tries * interval >= timeout) { debug_msg("wait timeout"); return; }
+        setTimeout(() => {
+            try {
+                if (test()) run();
+                else whenReady(test, run, { interval, timeout, tries: tries + 1 });
+            } catch (e) { warn(e); }
+        }, interval);
     }
 
     function extracContainer() {
         let start = "", end = "";
-        container_list.forEach(c => {
-            start += c[0];
-            end += c[1];
-        });
+        container_list.forEach(c => { start += c[0]; end += c[1]; });
         return [start, end];
     }
 
@@ -213,541 +229,391 @@
         return `(${reg.join("|")})`;
     }
 
-    function newCheckbox(id, onclick) {
-        let ck = document.createElement("input");
-        ck.type = "checkbox";
-        ck.id = id;
-        ck.onclick = onclick;
-        return ck;
+    //----------------------------------------------------- product page: data
+    function productIdFromUrl() {
+        const m = location.href.match(/\/([A-Z]{2}\d{4,})\.html/);
+        if (m) return m[1];
+        const el = firstNode("[data-product_id]", "[data-product-id]");
+        const v = el && (el.getAttribute("data-product_id") || el.getAttribute("data-product-id"));
+        return v || "";
     }
 
-    function newLable(forid = "", text = "", className = "dtr_textsize05") {
-        let lable = document.createElement("label");
-        lable.className = className;
-        lable.htmlFor = forid;
-        lable.textContent = text;
-        return lable;
-    }
-
-    function waitHTML(css_selector, run) {
-        let id = setInterval(() => {
-            if (document.querySelectorAll(css_selector).length) {
-                clearInterval(id);
-                run();
-                console.log(`found [${css_selector}]`);
-            } else {
-                console.log(`[${css_selector}] not found`);
-            }
-        }, 1000);
-    }
-
-    function searchHandler() {
-        let display_list = document.querySelector(".display_normal.on"),
-            display_grid = document.querySelector(".display_block.on");
-        console.log(`[${searchHandler.name}] display_list:${Boolean(display_list)}, display_grid:${Boolean(display_grid)}`);
-        setRefreshPage();
-        if (display_list) {
-            listHandler();
-        } else if (display_grid) {
-            gridHandler();
+    function productTitle() {
+        const h1 = document.getElementById("work_name");
+        if (h1) {
+            const t = clean(h1);
+            if (t) return t;
         }
-
-        function setRefreshPage() {
-            document.querySelectorAll(".display_normal,.display_block")
-                .forEach(ele => ele.addEventListener("click", () => {
-                    let href_o = document.location.href,
-                        timer_id = setInterval(() => {
-                            let href_new = document.location.href;
-                            if (href_new != href_o) {
-                                clearInterval(timer_id);
-                                document.location.reload();
-                            }
-                        }, 500);
-                }));
+        const ld = ldJsonProduct();
+        if (ld && ld.name) return String(ld.name);
+        const og = qs('meta[property="og:title"]');
+        if (og) {
+            // "銆?0%OFF銆慞ray Game [U-ROOM] | DLsite" -> "Pray Game"
+            let t = og.getAttribute("content") || "";
+            t = t.replace(/\s*\|\s*DLsite.*$/, "").replace(/^【[^】]*】/, "").trim();
+            t = t.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
+            if (t) return t;
         }
+        return "";
     }
 
-    function getMutipleDataToList(pos, type = "a") {
-        let list = [];
-        let es = pos.querySelectorAll(type);
-        if (es) {
-            es.forEach(e => list.push(e.textContent));
-            list = stringFormatter(list.join(setting_sep));
-            return list;
-        } else {
-            return "";
+    function ldJsonProduct() {
+        for (const s of qsa('script[type="application/ld+json"]')) {
+            try {
+                const j = JSON.parse(s.textContent);
+                if (j && j["@type"] === "Product") return j;
+            } catch (e) { /* ignore */ }
         }
+        return null;
     }
 
-    function fix_switch_link() {
-        let links = document.querySelectorAll(".floorNavLink-item a");
-        if (!links || links.length == 0) return;
-        let current = window.location.href.replace(/.+www\.dlsite\.com\/\w+\/(.+)/, "$1");
-        links.forEach(link => link.href += current);
+    // key -> value map from the modern spec table, with all known locales
+    function specMap() {
+        const map = new Map();
+        qsa(".c-productInfo__item").forEach(item => {
+            const k = clean(qs(".c-productInfo__key", item));
+            const v = qs(".c-productInfo__value", item);
+            if (!k || !v) return;
+            map.set(k.replace(reg_muti_blank, ""), v);
+        });
+        return map;
     }
 
-    const to_full_size_image = url => url.replace(/(.*)resize(.*)_\d+x\d+(.*)/, "$1modpub$2$3");
-    const getCover = (id) => {
-        let ele = document.querySelector(`#_link_${id} img`);
-
-        if (ele) {
-            // grid / list
-            if (ele.src.includes("data:image")) {
-                return to_full_size_image(`https:${ele.getAttribute("data-src")}`);
-            } else {
-                return to_full_size_image(ele.src);
-            }
-        }
-
-        ele = document.querySelector(`img[src*="${id}_img_main"`);
-        if (ele) {
-            return to_full_size_image(ele.src);
-        } else {
-            return false;
-        }
+    const KEYS = {
+        circle: ["サークル名", "サークル", "社团名", "社團名", "Circle"],
+        date: ["販売日", "发售日", "發售日", "Release date"],
+        series: ["シリーズ名", "系列名", "Series name"],
+        author: ["作者", "Author"],
+        scenario: ["シナリオ", "剧情", "劇本", "Scenario"],
+        illust: ["イラスト", "插画", "插畫", "Illustration"],
+        cv: ["声優", "声优", "聲優", "Voice Actor"],
+        age: ["年齢指定", "年龄指定", "年齡指定", "Age"],
+        type: ["作品形式", "Product format"],
+        genre: ["ジャンル", "分类", "分類", "Genre"],
     };
 
-    function newCoverUrl(id, is_b = false) {
-        let url = getCover(id);
-        if (url) {
-            if (is_b) {
-                return newCopyButton(url, "Cover(Url)");
-            } else {
-                return url;
-            }
-        } else {
-            url = "no cover";
-            if (is_b) {
-                return newCopyButton(url, url);
-            } else {
-                return url;
-            }
+    function specValue(map, kind) {
+        for (const alias of KEYS[kind]) {
+            const hit = map.get(alias.replace(reg_muti_blank, ""));
+            if (hit) return hit;
         }
+        return null;
     }
 
-    function newCoverDownload(id) {
-        let b = document.createElement("button");
-        b.id = "dtr_cover_dl";
-        b.textContent = "Cover(DL)";
-        b.onclick = () => {
-            let url = getCover(id);
-            let rq = new XMLHttpRequest();
-            rq.open("GET", url, true);
-            rq.responseType = "blob";
-            rq.onload = () => dl(rq.response, url.match(/[Rr][Jj]\d+[^\/]*\.[a-zA-Z]+/)[0]);
-            rq.send();
-
-            function dl(blob, filename) {
-                let file_url = window.URL.createObjectURL(blob);
-                let a = document.querySelector("#dtr_img_dl_url");
-                if (!a) {
-                    a = document.createElement("a");
-                    a.id = "dtr_img_dl_url";
-                    document.body.insertAdjacentElement("afterbegin", a);
-                }
-                a.href = file_url;
-                a.download = filename;
-                a.click();
-                window.URL.revokeObjectURL(file_url);
-            }
-        };
-        return b;
+    // value element -> plain text of the "real" content, skipping icon chips
+    function specPlain(el) {
+        if (!el) return "";
+        const parts = qsa("a", el).map(a => clean(a)).filter(Boolean);
+        if (parts.length) return parts.join(setting_sep).trim();
+        const spans = qsa("span:not([class*='label_']):not([class*='icon_'])", el)
+            .map(s => clean(s)).filter(Boolean);
+        if (spans.length) return spans.join(setting_sep).trim();
+        return clean(el);
     }
 
-    function addSortButton() {
-        let classname = "reSortByID";
-        let ele = document.querySelector(`.${classname}`);
-        if (ele) return;
-
-        let pos = document.querySelector(".sort_box .status_select");
-        if (!pos) return;
-
-        ele = document.createElement("div");
-        ele.textContent = "SortByID:";
-        ele.style = "margin: 0.5rem;";
-        pos.appendChild(ele);
-
-        ele = document.createElement("button");
-        ele.textContent = "Descent";
-        ele.className = classname;
-        ele.onclick = () => sortByID(true);
-        pos.appendChild(ele);
-
-        ele = document.createElement("button");
-        ele.textContent = "Ascent";
-        ele.className = classname;
-        ele.onclick = () => sortByID();
-        pos.appendChild(ele);
-
-        ele = document.createElement("div");
-        ele.textContent = "SortByType:";
-        ele.style = "margin: 0.5rem;";
-        pos.appendChild(ele);
-
-        ele = document.createElement("button");
-        ele.textContent = "Descent";
-        ele.className = classname;
-        ele.onclick = () => sortByType(true);
-        pos.appendChild(ele);
-
-        ele = document.createElement("button");
-        ele.textContent = "Ascent";
-        ele.className = classname;
-        ele.onclick = () => sortByType();
-        pos.appendChild(ele);
+    function parseDate(rawText) {
+        if (!rawText) return null;
+        const m = rawText.match(/(\d{4})\D{0,3}(\d{1,2})\D{0,3}(\d{1,2})/);
+        if (!m) return null;
+        return { Y: m[1], m: String(m[2]).padStart(2, "0"), d: String(m[3]).padStart(2, "0") };
     }
 
-    function sortByType(descent = false) {
-        let grid_mode = document.querySelector(".display_block.on") ? true : false;
-        let eles = document.querySelectorAll(grid_mode ? ".search_result_img_box_inner" : "#search_result_list tr");
-        let pos = document.querySelector(grid_mode ? "#search_result_img_box" : "#search_result_list tbody");
-        let data = [], type = "";
-        data = [...eles].map(e => {
-            type = e.querySelector(".work_category");
-            return {
-                ele: e,
-                type: type ? [...type.classList].pop() : "_unknown",
-            };
-        });
-        data = sort_by(data, "type", descent);
-        data.forEach(item => pos.appendChild(item.ele));
-    }
-
-    async function sortByID(descent = false) {
-        console.time(sortByID.name);
-        let grid_mode = document.querySelector(".display_block.on") ? true : false;
-        let eles = document.querySelectorAll(grid_mode ? ".search_result_img_box_inner" : "#search_result_list tr");
-        let pos = document.querySelector(grid_mode ? "#search_result_img_box" : "#search_result_list tbody");
-        let attrname = "sort_id";
-        await new Promise(r => {
-            eles.forEach(e => {
-                let id = e.querySelector(grid_mode ? ".search_img" : ".work_thumb_inner")
-                    .id.replace("_link_", "");
-                e.setAttribute(attrname, id);
-            });
-            r();
-        });
-        let id_list = [...eles].map(e => e.getAttribute(attrname).replace("RJ", ""));
-        id_list = id_list.sort((a, b) => descent ? b - a : a - b);
-        console.log(id_list);
-        id_list.forEach(id => pos.appendChild(document.querySelector(`[${attrname}="RJ${id}"]`)));
-        console.timeEnd(sortByID.name);
-    }
-
-    function listHandler() {
-        console.time(listHandler.name);
-        let list = document.querySelectorAll("#search_result_list");
-        if (!list) {
-            debug_msg("list not found");
-        } else {
-            list = list[list.length - 1].querySelectorAll("tr");
-            list.forEach(tr => {
-                let id,
-                    title_o_text, title_f_text,
-                    circle_text,
-                    cv, tags,
-                    pos, newbox, node_list;
-                if (tr.querySelector(".page_no")) return;
-                pos = tr.querySelector("dl");
-                id = tr.querySelector(".work_thumb a[href*='/product_id/']").id.replace("_link_", "");
-                title_o_text = pos.querySelector(".work_name a[href*='/product_id/']").textContent;
-                title_f_text = stringFormatter(title_o_text);
-                circle_text = stringFormatter(pos.querySelector(".maker_name a").textContent);
-
-                node_list = [
-                    newLine(),
-                    newCopyButton(title_o_text), newLine(),
-                    newCopyButton(title_f_text), newLine(),
-                    newCopyButton(id), newSeparate(),
-                    newCoverDownload(id), newSeparate(),
-                    newCoverUrl(id, true), newSeparate(),
-                    newCopyButton(circle_text),
-                ];
-                if (title_o_text == title_f_text) node_list.splice(3, 2);
-                newbox = appendAll(document.createElement("dd"), node_list);
-
-                cv = pos.querySelector(".author");
-                cv = cv ? getMutipleDataToList(cv) : "";
-                tags = pos.querySelector(".search_tag");
-                tags = tags ? getMutipleDataToList(tags) : "";
-                if (cv != "") appendAll(newbox, [newSeparate(), newCopyButton(cv, "CV/Author")]);
-                if (tags != "") appendAll(newbox, [newSeparate(), newCopyButton(tags, "Tags")]);
-
-                pos.appendChild(newbox);
-            });
+    function specDate(map) {
+        const v = specValue(map, "date");
+        const parsed = parseDate(clean(v));
+        if (parsed) return parsed;
+        // fallback: any element in the spec table that looks like a date
+        for (const [, el] of map) {
+            const p = parseDate(clean(el));
+            if (p) return p;
         }
-        console.timeEnd(listHandler.name);
-        addSortButton();
+        return null;
     }
 
-    function gridHandler() {
-        console.time(gridHandler.name);
-        let list = document.querySelectorAll(".search_result_img_box_inner");
-        if (!list) {
-            debug_msg("list not found");
-        } else {
-            let w = document.createElement("div");
-            w.appendChild(newSpan("Can't get full CV/Author list in grid view. If you need it, switch to list view.", "dtr_list_w_text"));
-            document.querySelector(".sort_box").insertAdjacentElement("afterend", w);
-
-            list.forEach(box => {
-                let id,
-                    title_o_text, title_f_text,
-                    circle_text,
-                    cv,
-                    pos, newbox, node_list;
-                pos = box.querySelector(".work_price_wrap");
-                id = box.querySelector(".search_img.work_thumb").id.replace("_link_", "");
-                title_o_text = box.querySelector(".work_name a").textContent;
-                title_f_text = stringFormatter(title_o_text);
-                circle_text = stringFormatter(box.querySelector(".maker_name a").textContent);
-                cv = box.querySelector(".author");
-                cv = cv ? getMutipleDataToList(cv) : "";
-
-                node_list = [
-                    newCopyButton(id), newLine(),
-                    newCoverDownload(id), newSeparate(), newCoverUrl(id, true), newLine(),
-                    newCopyButton(title_o_text, "Original"), newSeparate(),
-                    newCopyButton(title_f_text, "Formatted"), newLine(),
-                    newCopyButton(circle_text, "Circle"),
-                ];
-                if (title_o_text == title_f_text) node_list.splice(5, 2);
-                newbox = appendAll(document.createElement("dd"), node_list);
-
-                if (cv != "") appendAll(newbox, [newSeparate(), newCopyButton(cv, "CV/Author")]);
-
-                pos.insertAdjacentElement("beforebegin", newbox);
-            });
+    function coverUrl(id) {
+        const og = qs('meta[property="og:image"]');
+        if (og) {
+            const c = og.getAttribute("content");
+            if (c) return c.replace(/^\/\//, "https://");
         }
-        console.timeEnd(gridHandler.name);
-        addSortButton();
+        const ld = ldJsonProduct();
+        if (ld && Array.isArray(ld.image) && ld.image[0]) return ld.image[0];
+        if (ld && typeof ld.image === "string") return ld.image;
+        const img = id ? qs(`img[src*="${id}_img_main"]`) : null;
+        if (img) return toFullSizeImage(img.src);
+        return "";
     }
 
-    function appendAll(node, nodeList) {
-        nodeList.forEach(e => node.appendChild(e));
-        return node;
+    const toFullSizeImage = url => String(url || "").replace(/(.*)resize(.*)_\d+x\d+(.*)/, "$1modpub$2$3");
+
+    // One small copy button for the spec table: shows what it copies, so the
+    // Spec-table copy button. 0.92 rendered a plain "Copy" here; keep that look
+    // (the copied value is in the tooltip + dataset, not the label). The date
+    // row is the exception and passes an explicit label, because two unlabelled
+    // buttons side by side are impossible to tell apart.
+    function newSpecButton(copytext, label = "Copy") {
+        const btn = newCopyButton(copytext, label);
+        btn.classList.add("dtr_spec_btn");
+        return btn;
     }
 
-    function saveSetting() {
-        debug_msg("[saveSetting]");
-
-        if (setting_format.length > 0) {
-            GM_setValue(key_format, setting_format);
-            debug_msg(`saved ${key_format}: ${setting_format}`);
-        } else {
-            debug_msg(`${key_format} not saved cus is empty`);
-        }
-
-        GM_setValue(key_adv, setting_adv);
-        debug_msg(`saved ${key_adv}: ${setting_adv}`);
-
-        GM_setValue(key_f2h, setting_f2h);
-        debug_msg(`saved ${key_f2h}: ${setting_f2h}`);
-
-        GM_setValue(key_show_ot, setting_show_ot);
-        debug_msg(`saved ${key_show_ot}: ${setting_show_ot}`);
-
-        GM_setValue(key_show_ft, setting_show_ft);
-        debug_msg(`saved ${key_show_ft}: ${setting_show_ft}`);
-
-        GM_setValue(key_sep, setting_sep);
-        debug_msg(`saved ${key_sep}: ${setting_sep}`);
-    }
-
+    //----------------------------------------------------- product page: handler
     function getData() {
-        console.time(getData.name);
-        //------------------------------------------------------
-        let sitedata = contents.detail[0];
-        let [Y, m, d] = sitedata.regist_date.split("/");
-        let y = Y.slice(2);
-        let circle = document.getElementById("work_maker").querySelector("span.maker_name[itemprop='brand']");
-        let circle_text = stringFormatter(circle.querySelector("a").textContent);
-        circle.insertAdjacentElement("afterbegin", newCopyButton(circle_text, "Copy"));
-        Object.assign(formatted_data, {
-            id: sitedata.id,
-            title_original: sitedata.name,
-            title_formatted: stringFormatter(sitedata.name),
-            circle: circle_text,
-            Year: Y,
-            year: y,
-            month: m,
-            day: d,
-        });
-        //------------------------------------------------------
-        let datapart = document.getElementById("work_right_inner").querySelectorAll("th");
-        let parselist = {
-            series: ["Series name", "シリーズ名", "系列名", "系列名"],
-            author: ["Author", "作者", "作者", "作者"],
-            scenario: ["Scenario", "シナリオ", "剧情", "劇本"],
-            illust: ["Illustration", "イラスト", "插画", "插畫"],
-            cv: ["Voice Actor", "声優", "声优", "聲優"],
-            age: ["Age", "年齢指定", "年龄指定", "年齡指定"],
-            type: ["Product format", "作品形式", "作品类型", "作品形式"],
+        const map = specMap();
+        const id = productIdFromUrl();
+        const name = productTitle();
+        const date = specDate(map);
+
+        let circle = clean(qs("a.c-productInfo__makerName"));
+        if (!circle) circle = specPlain(specValue(map, "circle"));
+        if (!circle) circle = clean(qs("#work_maker span.maker_name a"));
+        if (!circle) {
+            const ld = ldJsonProduct();
+            circle = ld && ld.brand && ld.brand.name ? String(ld.brand.name) : "";
+        }
+
+        const pick = kind => {
+            const el = specValue(map, kind);
+            return el ? stringFormatter(specPlain(el)) : "";
         };
-        let release = ["Release date", "販売日", "贩卖日", "販賣日"];
-        let text;
-        let all = [];
-        datapart.forEach(th => {
-            for (let key in parselist) {
-                text = th.textContent;
-                if (isInList(text, parselist[key], formatted_data[key])) {
-                    all = [];
-                    if (key == ("age" || "type")) {
-                        th.parentNode.querySelectorAll("span").forEach(span => all.push(span.textContent));
-                    } else {
-                        th.parentNode.querySelectorAll("a").forEach(a => all.push(a.textContent));
-                    }
-                    formatted_data[key] = stringFormatter(all.join(setting_sep));
-                    insertCopyDataButton(th, formatted_data[key]);
-                    delete parselist[key];
-                    break;
-                } else if (release) {
-                    if (release.some(t => text.includes(t))) {
-                        let date = `${Y}${m}${d}`;
-                        insertCopyDataButton(th, date, date);
-                        date = `${y}${m}${d}`;
-                        insertCopyDataButton(th, date, date);
-                        release = false;
-                    }
-                }
-            }
+
+        Object.assign(formatted_data, {
+            id: id,
+            title_original: name,
+            title_formatted: stringFormatter(name),
+            circle: stringFormatter(circle),
+            Year: date ? date.Y : "",
+            year: date ? date.Y.slice(2) : "",
+            month: date ? date.m : "",
+            day: date ? date.d : "",
+            series: pick("series"),
+            author: pick("author"),
+            scenario: pick("scenario"),
+            illust: pick("illust"),
+            cv: pick("cv"),
+            age: pick("age"),
+            type: pick("type"),
         });
-        //------------------------------------------------------
-        let tagpart = document.querySelector("#work_right_inner div.main_genre");
-        let insertpos = tagpart;
-        tagpart = tagpart.querySelectorAll("a");
-        let tags = [];
-        tagpart.forEach(a => tags.push(a.textContent));
+
+        const genreEl = specValue(map, "genre");
+        let tags = genreEl ? qsa("a[href*='/fsr/=/genre/']", genreEl).map(a => clean(a)) : [];
+        if (!tags.length) tags = qsa(".main_genre a, [class*='genre'] a[href*='/fsr/=/genre/']").map(a => clean(a));
+        if (!tags.length) tags = qsa("a[href*='/fsr/=/genre/']").map(a => clean(a));
+        tags = Array.from(new Set(tags.filter(Boolean)));
         formatted_data.tags = stringFormatter(tags.join(setting_sep));
-        insertCopyDataButton(insertpos, formatted_data.tags);
-        console.timeEnd(getData.name);
-    }
 
-    function insertCopyDataButton(ele, copytext = "", btext = "Copy") {
-        ele = searchNodeNameInParents(ele, "TR");
-        if (!ele) return;
-        let pos = ele.querySelector("div");
-        if (!pos) pos = ele.querySelector("td");
-        if (!pos) return;
-        pos.insertAdjacentElement("afterbegin", newCopyButton(copytext, btext));
-    }
+        // copy buttons inside the spec table
+        qsa(".c-productInfo__item").forEach(item => {
+            const k = clean(qs(".c-productInfo__key", item));
+            const v = qs(".c-productInfo__value", item);
+            if (!k || !v) return;
+            if (v.querySelector(".dtr_spec_btn")) return; // already decorated
 
-    function searchNodeNameInParents(ele, nodename = "") {
-        if (!ele || !nodename) return false;
-        nodename = nodename.toUpperCase();
-        let count = 0;
-        while (true) {
-            ele = ele.parentNode;
-            count++;
-            if (!ele || count > 100) return false;
-            if (ele.nodeName == nodename) break;
-        }
-        return ele;
-    }
+            const kk = k.replace(reg_muti_blank, "");
+            const isDate = KEYS.date.some(x => x.replace(reg_muti_blank, "") === kk);
 
-    function isInList(text, list, data) {
-        if (!data) if (list.some(t => text.includes(t))) return true;
-        return false;
-    }
-
-    function stringFormatter(text) {
-        text = removeExcess(text);
-        if (setting_f2h) text = toHalfWidth(text);
-        text = repalceForbiddenChar(text);
-        return text;
-    }
-
-    function removeExcess(text) {
-        let o_text = text;
-        // remove excess text
-        let count = 0;
-        while (count < 100 && text.match(reg_excess)) {
-            text = text.replace(reg_excess, "");
-            count++;
-        }
-        if (text.length == 0) text = o_text;
-        // remove container if it at start or end
-        count = 0;
-        while (count < 100) {
-            let index_start = container_start.indexOf(text[0]);
-            if (index_start != -1) {
-                if (container_end[index_start] == text[text.length - 1]) {
-                    // found start & end
-                    text = text.slice(1, text.length - 1).trim();
-                    debug_msg(`[removeExcess] remove container:"${text}"`);
-                } else if (!text.includes(container_end[index_start])) {
-                    // found start but no end
-                    text = text.slice(1).trim();
-                    debug_msg(`[removeExcess] remove start:"${text}"`);
-                }
+            if (isDate) {
+                if (!date) return;
+                // wrap each date in its own labelled button so they can never
+                // run together into "2611212012..." again
+                const ymd = `${date.Y}${date.m}${date.d}`;
+                const ymd2 = `${date.Y.slice(2)}${date.m}${date.d}`;
+                const group = document.createElement("span");
+                group.className = "dtr_spec_group";
+                // 0.92 inserted both with afterbegin, so the short form ends up
+                // first: "190917 | 20190917". Keep that order.
+                group.append(newSpecButton(ymd2, ymd2), newSpecButton(ymd, ymd));
+                v.insertAdjacentElement("afterbegin", group);
+                return;
             }
-            let index_end = container_end.indexOf(text[text.length - 1]);
-            if (index_end != -1) {
-                if (!text.includes(container_start[index_end])) {
-                    // found end but no start
-                    text = text.slice(0, text.length - 1).trim();
-                    debug_msg(`[removeExcess] remove end:"${text}"`);
-                }
+
+            let value = "";
+            for (const kind of Object.keys(KEYS)) {
+                if (kind === "date" || kind === "circle") continue;
+                if (!KEYS[kind].some(x => x.replace(reg_muti_blank, "") === kk)) continue;
+                value = formatted_data[kind];
+                break;
             }
-            if (index_start == -1 && index_end == -1) break;
-            count++;
-        }
-        text = text.replace(reg_blank, " ");
-        text = text.length > 0 ? text : o_text;
-        debug_data(`o:[${o_text}]\np:[${text}]`);
-        return text;
-    }
-
-    function toHalfWidth(text) {
-        for (let i in setting_full) {
-            text = text.replace(new RegExp(setting_full[i], "g"), setting_half[i]);
-        }
-        return text;
-    }
-
-    function repalceForbiddenChar(text) {
-        for (let index in forbidden) {
-            text = text.replace(new RegExp(regesc(forbidden[index]), "g"), replacer[index]);
-        }
-        return text;
-    }
-
-    function updateSetting() {
-        let s = document.getElementById("format_title_setting");
-        let p = document.getElementById("format_title_preview");
-        let cs = document.getElementById("format_title_custom_span");
-        let cb = document.getElementById("format_title_custom_button");
-        if (s.value.length > 0) {
-            if (setting_format != s.value) {
-                setting_format = s.value;
-                let formatted = parseFormatString(setting_format);
-                cs.textContent = p.value = formatted;
-                cb.onclick = () => navigator.clipboard.writeText(formatted);
+            if (!value && KEYS.circle.some(x => x.replace(reg_muti_blank, "") === kk)) {
+                value = formatted_data.circle;
             }
-        }
-        let sep = document.getElementById(`dtr_${key_sep}`);
-        setting_sep = sep.value;
-    }
-
-    function parseFormatString(string = "") {
-        let formatted_text = string;
-        data_list.forEach(key => {
-            formatted_text = formatted_text.replace(new RegExp(`%${key}%`, "g"), formatted_data[key]);
+            if (value) {
+                v.insertAdjacentElement("afterbegin", newSpecButton(value));
+            }
         });
-        formatted_text = repalceForbiddenChar(formatted_text);
-        return formatted_text;
+        debug_msg("data", Object.assign({}, formatted_data));
+        return formatted_data;
     }
 
-    function setting() {
-        console.time(setting.name);
-        //------------------------------------------------------
-        let pos = document.getElementById("work_name");
-        let button = document.createElement("button");
+    // Adds one styled copy button. `container` lets date rows group two buttons
+    // inside a wrapper instead of dumping them straight into the spec value.
+    function insertCopyButton(pos, container, copytext, btext = "Copy") {
+        if (!pos || !copytext) return null;
+        const btn = newCopyButton(copytext, btext);
+        btn.classList.add("dtr_spec_btn");
+        const target = container || pos;
+        target.insertAdjacentElement(container ? "beforeend" : "afterbegin", btn);
+        if (container) pos.append(container);
+        return btn;
+    }
+
+    function productHandler() {
+        try { getData(); } catch (e) { warn(e); }
+
+        const mount = ensureTitleBlock();
+        if (!mount) { debug_msg("no title mount point"); return; }
+
+        // Fill (or re-fill) the block. Re-running this is safe: it rebuilds the
+        // content from scratch, which is what has to happen after Vue hydration
+        // or a client-side re-render wipes the node out.
+        fillTitleBlock(mount);
+        addTracklistIfAny();
+        keepTitleBlock();
+        reportOnce("injected");
+    }
+
+    function fillTitleBlock(pos) {
+        pos.textContent = "";
+        pos.dataset.dtrFilled = "1";
+
+        const id = formatted_data.id;
+        const title_o = formatted_data.title_original;
+        const title_f = formatted_data.title_formatted;
+        const title_id_c = parseFormatString(setting_format);
+        const title_id_o = `${id} ${title_o}`;
+        const title_id_f = `${id} ${title_f}`;
+        const notSame_o_c = Boolean(title_id_o !== title_id_c);
+        const notSame_f_c_o = Boolean(title_id_f !== title_id_c && title_id_f !== title_id_o);
+
+        const cover = coverUrl(id);
+
+        // Readable text rows. 0.92 reused ".dtr_textsize05" (8px) for the
+        // settings panel and I wrongly applied it to the whole block, which made
+        // everything ~8px tall. Use real body text here.
+        const addRow = (label, value, id) => {
+            const row = document.createElement("div");
+            row.className = "dtr_row";
+            const tag = document.createElement("span");
+            tag.className = "dtr_row_label";
+            tag.textContent = label;
+            const val = document.createElement("span");
+            val.className = "dtr_row_value";
+            val.style = "user-select: text;";
+            val.textContent = value;
+            if (id) val.id = id;
+            row.append(tag, val);
+            pos.append(row);
+            return val;
+        };
+
+        if (cover) addRow("Cover", cover);
+        if (notSame_o_c && setting_show_ot) addRow("Original", title_id_o);
+        if (notSame_f_c_o && setting_show_ft) addRow("Formatted", title_id_f);
+        addRow("Custom", title_id_c, "format_title_custom_span");
+
+        // buttons on their own line, wrapped so they stay readable
+        const bar = document.createElement("div");
+        bar.className = "dtr_bar";
+
+        const addBtn = (btn) => { btn.classList.add("dtr_btn"); bar.append(btn); };
+        const addSep = () => {
+            const sep = document.createElement("span");
+            sep.className = "dtr_sep";
+            sep.textContent = "|";
+            bar.append(sep);
+        };
+
+        if (id) { addBtn(newCopyButton(id)); addSep(); }
+        addBtn(newCoverDownload(id));
+        addSep();
+        addBtn(newCopyButton(cover || "no cover", "Cover(Url)"));
+        addSep();
+
+        const custom_button = newCopyButton(title_id_c, "CustomTitle");
+        custom_button.id = "format_title_custom_button";
+        addBtn(custom_button);
+
+        if (notSame_o_c && setting_show_ot) {
+            addSep();
+            addBtn(newCopyButton(title_o, "Original"));
+            addBtn(newCopyButton(title_id_o, "ID+Original"));
+        }
+        if (notSame_f_c_o && setting_show_ft) {
+            addSep();
+            addBtn(newCopyButton(title_f, "DefaultFormat"));
+            addBtn(newCopyButton(title_id_f, "ID+DefaultFormat"));
+        }
+
+        pos.append(bar);
+        setting(pos);
+    }
+
+    // Insert the block that holds the formatted titles + buttons.
+    function ensureTitleBlock() {
+        const existing = document.getElementById("dtr_title_block");
+        if (existing && document.body.contains(existing)) return existing;
+
+        // The title area is a flex row (h1 + share buttons). Inserting *inside*
+        // it puts the block beside the title, so always attach after the whole
+        // title box instead, and only fall back to narrower nodes if needed.
+        const anchors = [
+            () => qs(".c-productTitleBoxPc"),
+            () => qs(".c-productTitleBox"),
+            () => document.getElementById("work_name") && document.getElementById("work_name").closest(".p-work__top"),
+            () => document.getElementById("work_name") && document.getElementById("work_name").closest(".headline"),
+            () => document.getElementById("work_name"),
+            () => qs(".p-work__main"),
+        ];
+        let anchor = null;
+        for (const get of anchors) {
+            try { anchor = get(); } catch (e) { anchor = null; }
+            if (anchor) break;
+        }
+        if (!anchor) return null;
+
+        const box = document.createElement("div");
+        box.id = "dtr_title_block";
+        box.className = "dtr_title_block";
+        anchor.insertAdjacentElement("afterend", box);
+        return box;
+    }
+
+    // Vue hydration / client re-render can drop the block (or the whole title
+    // area). Watch for that and rebuild the content, not just an empty shell.
+    let remountCount = 0;
+    let remountTimer = null;
+    function keepTitleBlock() {
+        if (keepTitleBlock.installed) return;
+        keepTitleBlock.installed = true;
+        try {
+            const obs = new MutationObserver(() => {
+                if (remountTimer) return;
+                remountTimer = setTimeout(() => {
+                    remountTimer = null;
+                    if (document.getElementById("dtr_title_block")) return;
+                    if (remountCount >= 10) return;
+                    remountCount++;
+                    try { productHandler(); } catch (e) { warn(e); }
+                }, 400);
+            });
+            obs.observe(document.body, { childList: true, subtree: true });
+            // stop watching after the page settles
+            setTimeout(() => obs.disconnect(), 60000);
+        } catch (e) { warn(e); }
+    }
+
+    //----------------------------------------------------- settings UI (same controls as 0.92)
+    let updateid;
+
+    function setting(pos) {
+        const button = document.createElement("button");
+        button.className = "dtr_btn dtr_setting_toggle";
         Object.assign(button, {
             textContent: "Open Setting",
             value: "open",
             onclick: function () {
-                let ele = document.getElementById("format_setting_ui");
+                const ele = document.getElementById("format_setting_ui");
+                if (!ele) return;
                 if (this.value === "close") {
                     ele.style.display = "none";
                     this.value = "open";
@@ -761,53 +627,45 @@
                 }
             },
         });
-        //------------------------------------------------------
-        let box = document.createElement("div");
+
+        const box = document.createElement("div");
         box.id = "format_setting_ui";
         box.className = "dtr_setting_box";
         box.style.display = "none";
-        let textarea;
-        //------------------------------------------------------
-        pos.insertAdjacentElement("afterbegin", box);
-        pos.insertAdjacentElement("afterbegin", newLine());
-        pos.insertAdjacentElement("afterbegin", button);
-        //------------------------------------------------------
-        button = document.createElement("button");
-        let mode = setting_adv ? "on" : "off";
-        Object.assign(button, {
+
+        pos.append(newLine());
+        pos.append(button);
+        pos.append(box);
+
+        // advance mode
+        let adv = document.createElement("button");
+        const mode = setting_adv ? "on" : "off";
+        Object.assign(adv, {
             className: "dtr_textsize05",
             id: "format_title_setting_advance_model",
             textContent: `Advance mode: ${mode}`,
             value: mode,
             onclick: function () {
-                let t = document.getElementById("format_title_setting");
+                const t = document.getElementById("format_title_setting");
                 if (this.value === "off") {
-                    Object.assign(this, {
-                        value: "on",
-                        textContent: "Advance mode: on",
-                    });
+                    Object.assign(this, { value: "on", textContent: "Advance mode: on" });
                     t.readOnly = false;
                     setting_adv = true;
                 } else {
-                    Object.assign(this, {
-                        value: "off",
-                        textContent: "Advance mode: off",
-                    });
+                    Object.assign(this, { value: "off", textContent: "Advance mode: off" });
                     t.readOnly = true;
                     setting_adv = false;
                 }
             }
         });
-        box.appendChild(button);
-        box.appendChild(newSpan(" enable this to direct edit format setting",
-            "dtr_textsize05 dtr_setting_w_text"));
+        box.appendChild(adv);
+        box.appendChild(newSpan(" enable this to direct edit format setting", "dtr_textsize05 dtr_setting_w_text"));
         appendNewLine(box);
-        //------------------------------------------------------
-        // all data
+
         data_list.forEach(s => box.appendChild(newDataButton(`+${s}`, `%${s}%`)));
         appendNewLine(box);
-        //------------------------------------------------------
-        textarea = document.createElement("textarea");
+
+        let textarea = document.createElement("textarea");
         textarea.className = "dtr_textsize05 dtr_max_width";
         textarea.id = "format_title_setting";
         textarea.rows = 1;
@@ -824,57 +682,44 @@
         textarea.readOnly = true;
         textarea.rows = 1;
         textarea.value = parseFormatString(setting_format);
-
         box.appendChild(newSpan("Preview:"));
         appendNewLine(box);
         box.appendChild(textarea);
         appendNewLine(box);
-        //------------------------------------------------------
+
         box.appendChild(newButton("save", saveSetting));
         box.appendChild(newSeparate());
-
         box.appendChild(newButton("default", () => {
             document.getElementById("format_title_setting").value = default_format;
         }));
         box.appendChild(newSeparate());
-
         box.appendChild(newButton("clear", () => {
             document.getElementById("format_title_setting").value = "";
         }));
         appendNewLine(box);
         appendNewLine(box);
-        //------------------------------------------------------
-        let ck_area = document.createElement("div");
+
+        const ck_area = document.createElement("div");
         ck_area.className = "dtr_setting_ck_box";
-        appendAll(ck_area, [
-            newSpan(`Save & Refresh to make these setting work`, ""),
-            newLine(),
-        ]);
-        let checkbox;
-        let lable;
-        checkbox = newCheckbox(`dtr_${key_f2h}`, function () {
-            setting_f2h = this.checked ? true : false;
-            debug_msg(`${key_f2h}: ${setting_f2h}`);
+        appendAll(ck_area, [newSpan("Save & Refresh to make these setting work", ""), newLine()]);
+
+        let checkbox = newCheckbox(`dtr_${key_f2h}`, function () {
+            setting_f2h = !!this.checked;
         });
-        lable = newLable(`dtr_${key_f2h}`, "Replace some half-width to full-width");
         if (setting_f2h) checkbox.checked = true;
-        appendAll(ck_area, [checkbox, lable, newLine()]);
+        appendAll(ck_area, [checkbox, newLable(`dtr_${key_f2h}`, "Replace some half-width to full-width"), newLine()]);
 
         checkbox = newCheckbox(`dtr_${key_show_ot}`, function () {
-            setting_show_ot = this.checked ? true : false;
-            debug_msg(`${key_show_ot}: ${setting_show_ot}`);
+            setting_show_ot = !!this.checked;
         });
-        lable = newLable(`dtr_${key_show_ot}`, "Show Original / ID+Original");
         if (setting_show_ot) checkbox.checked = true;
-        appendAll(ck_area, [checkbox, lable, newLine()]);
+        appendAll(ck_area, [checkbox, newLable(`dtr_${key_show_ot}`, "Show Original / ID+Original"), newLine()]);
 
         checkbox = newCheckbox(`dtr_${key_show_ft}`, function () {
-            setting_show_ft = this.checked ? true : false;
-            debug_msg(`${key_show_ft}: ${setting_show_ft}`);
+            setting_show_ft = !!this.checked;
         });
-        lable = newLable(`dtr_${key_show_ft}`, "Show Formatted / ID+Formatted");
         if (setting_show_ft) checkbox.checked = true;
-        appendAll(ck_area, [checkbox, lable, newLine()]);
+        appendAll(ck_area, [checkbox, newLable(`dtr_${key_show_ft}`, "Show Formatted / ID+Formatted"), newLine()]);
 
         textarea = document.createElement("textarea");
         textarea.className = "dtr_textsize05";
@@ -883,55 +728,706 @@
         textarea.cols = 1;
         textarea.value = setting_sep;
         textarea.style = "resize: none;";
-
-        lable = newLable(`dtr_${key_sep}`, "Separator: ");
         appendAll(ck_area, [
-            lable, textarea, newLable(`dtr_${key_sep}`, " for data have muti value like tags"),
+            newLable(`dtr_${key_sep}`, "Separator: "),
+            textarea,
+            newLable(`dtr_${key_sep}`, " for data have muti value like tags"),
             newLine(),
         ]);
         box.appendChild(ck_area);
         appendNewLine(box);
-        //------------------------------------------------------
+
         box.appendChild(newSpan("data list:"));
         appendNewLine(box);
         textarea = document.createElement("textarea");
         textarea.className = "dtr_textsize05";
         textarea.id = "format_title_all_data";
         textarea.readOnly = true;
-
         box.appendChild(textarea);
 
         listAllData();
-
         updateSetting();
-        console.timeEnd(setting.name);
+    }
+
+    function updateSetting() {
+        const s = document.getElementById("format_title_setting");
+        const p = document.getElementById("format_title_preview");
+        const cs = document.getElementById("format_title_custom_span");
+        const cb = document.getElementById("format_title_custom_button");
+        if (!s) return;
+        if (s.value.length > 0 && setting_format !== s.value) {
+            setting_format = s.value;
+            const formatted = parseFormatString(setting_format);
+            if (cs) cs.textContent = formatted;
+            if (p) p.value = formatted;
+            if (cb) cb.onclick = () => copyText(formatted);
+        }
+        const sep = document.getElementById(`dtr_${key_sep}`);
+        if (sep) {
+            setting_sep = sep.value;
+            listAllData();
+        }
     }
 
     function listAllData() {
-        let textbox = document.getElementById("format_title_all_data");
+        const textbox = document.getElementById("format_title_all_data");
+        if (!textbox) return;
         textbox.value = "";
-        let count = 0;
-        let maxlength = 0;
-        let s;
-        for (let key in formatted_data) {
+        let count = 0, maxlength = 0, s;
+        for (const key in formatted_data) {
             s = `%${key}%: ${formatted_data[key]}\n`;
             textbox.value += s;
             count++;
             if (formatted_data[key] && s.length > maxlength) maxlength = s.length;
         }
-        textbox.rows = count + 1;
-        textbox.cols = maxlength << 1;
+        // cols/rows are only hints now that CSS controls the box; keep the cols
+        // value sane so a long tag list does not stretch the whole panel.
+        textbox.rows = Math.min(count + 1, 14);
+        textbox.cols = Math.min(maxlength << 1, 80);
+    }
+
+    function saveSetting() {
+        if (setting_format.length > 0) GM_set(key_format, setting_format);
+        GM_set(key_adv, setting_adv);
+        GM_set(key_f2h, setting_f2h);
+        GM_set(key_show_ot, setting_show_ot);
+        GM_set(key_show_ft, setting_show_ft);
+        GM_set(key_sep, setting_sep);
+        debug_msg("settings saved");
+    }
+
+    function parseFormatString(string = "") {
+        let formatted_text = string;
+        data_list.forEach(key => {
+            formatted_text = formatted_text.replace(new RegExp(`%${key}%`, "g"), formatted_data[key] || "");
+        });
+        return repalceForbiddenChar(formatted_text);
+    }
+
+    function stringFormatter(t) {
+        let s = removeExcess(t);
+        if (setting_f2h) s = toHalfWidth(s);
+        return repalceForbiddenChar(s);
+    }
+
+    function removeExcess(t) {
+        let o_text = t;
+        let count = 0;
+        while (count < 100 && t.match(reg_excess)) {
+            t = t.replace(reg_excess, "");
+            count++;
+        }
+        if (t.length === 0) t = o_text;
+
+        count = 0;
+        while (count < 100) {
+            const index_start = container_start.indexOf(t[0]);
+            if (index_start !== -1) {
+                if (container_end[index_start] === t[t.length - 1]) {
+                    t = t.slice(1, t.length - 1).trim();
+                } else if (!t.includes(container_end[index_start])) {
+                    t = t.slice(1).trim();
+                }
+            }
+            const index_end = container_end.indexOf(t[t.length - 1]);
+            if (index_end !== -1) {
+                if (!t.includes(container_start[index_end])) {
+                    t = t.slice(0, t.length - 1).trim();
+                }
+            }
+            if (index_start === -1 && index_end === -1) break;
+            count++;
+            if (!t) break;
+        }
+        t = t.replace(reg_blank, " ");
+        return t.length > 0 ? t : o_text;
+    }
+
+    function toHalfWidth(t) {
+        for (const i in setting_full) {
+            t = t.replace(new RegExp(setting_full[i], "g"), setting_half[i]);
+        }
+        return t;
+    }
+
+    function repalceForbiddenChar(t) {
+        for (const index in forbidden) {
+            t = t.replace(new RegExp(regesc(forbidden[index]), "g"), replacer[index]);
+        }
+        return t;
+    }
+
+    //----------------------------------------------------- listing pages
+    function searchHandler() {
+        setRefreshPage();
+        const rows = qsa("tr[data-list_item_product_id]");
+        const items = qsa("li[data-list_item_product_id]");
+        debug_msg(`list rows: ${rows.length}, grid items: ${items.length}`);
+        if (rows.length) listHandler(rows);
+        if (items.length) gridHandler(items);
+        addSortButton();
+    }
+
+    function itemId(el) {
+        return el.getAttribute("data-list_item_product_id") || "";
+    }
+
+    function itemCover(id, scope) {
+        if (!id) return "";
+        const html = scope ? scope.innerHTML : "";
+        const mod = html.match(/\/\/img\.dlsite\.jp\/modpub\/images2\/work\/[^'"]+?_img_main\.(?:jpg|png|webp)/i);
+        if (mod) return "https:" + mod[0];
+        // lazy components keep the full url in :thumb-candidates / :src
+        const cand = scope ? qs("[thumb-candidates]", scope) || qs("[thumb_candidates]", scope) : null;
+        if (cand) {
+            const raw = cand.getAttribute(":thumb-candidates") || cand.getAttribute("thumb-candidates") || "";
+            const m = raw.match(/\/\/img\.dlsite\.jp\/resize\/images2\/work\/[^'",]+?_\d+x\d+\.(?:jpg|png|webp)/i);
+            if (m) return "https:" + toFullSizeImage(m[0]);
+        }
+        if (scope) {
+            for (const img of qsa("img", scope)) {
+                const src = img.getAttribute("src") || "";
+                if (src && !/^data:/.test(src) && id && src.includes(id)) return toFullSizeImage(src.startsWith("//") ? "https:" + src : src);
+            }
+        }
+        return "";
+    }
+
+    function listHandler(rows) {
+        rows.forEach(tr => {
+            const pos = tr.querySelector("dl");
+            if (!pos) return;
+            if (pos.querySelector(".dtr_row_box")) return;
+
+            const id = itemId(tr);
+            const title_o_text = clean(pos.querySelector(".work_name a")) || clean(pos.querySelector(".work_name"));
+            if (!id || !title_o_text) return;
+
+            const title_f_text = stringFormatter(title_o_text);
+            const circle_text = stringFormatter(clean(pos.querySelector(".maker_name a")));
+            const cover = itemCover(id, tr);
+
+            const node_list = [
+                newLine(),
+                newCopyButton(title_o_text), newLine(),
+                newCopyButton(title_f_text), newLine(),
+                newCopyButton(id), newSeparate(),
+                newCoverDownload(id, cover), newSeparate(),
+                newCopyButton(cover || "no cover", "Cover(Url)"), newSeparate(),
+                newCopyButton(circle_text),
+            ];
+            if (title_o_text === title_f_text) node_list.splice(3, 2);
+
+            const newbox = appendAll(document.createElement("dd"), node_list);
+            newbox.className = "dtr_row_box";
+
+            const cv = pos.querySelector(".author");
+            const tags = pos.querySelector(".search_tag");
+            const cvText = cv ? stringFormatter(getMultipleDataToList(cv)) : "";
+            const tagText = tags ? stringFormatter(getMultipleDataToList(tags)) : "";
+            if (cvText) appendAll(newbox, [newSeparate(), newCopyButton(cvText, "CV/Author")]);
+            if (tagText) appendAll(newbox, [newSeparate(), newCopyButton(tagText, "Tags")]);
+
+            pos.appendChild(newbox);
+        });
+    }
+
+    function gridHandler(items) {
+        const sortBox = qs(".sort_box");
+        if (sortBox && !qs(".dtr_grid_note")) {
+            const w = document.createElement("div");
+            w.className = "dtr_grid_note";
+            w.appendChild(newSpan("Can't get full CV/Author list in grid view. If you need it, switch to list view.", "dtr_list_w_text"));
+            sortBox.insertAdjacentElement("afterend", w);
+        }
+
+        items.forEach(box => {
+            if (box.querySelector(".dtr_row_box")) return;
+            const id = itemId(box);
+            if (!id) return;
+            const title_o_text = clean(box.querySelector(".work_name a")) || clean(box.querySelector(".work_name"));
+            if (!title_o_text) return;
+
+            const title_f_text = stringFormatter(title_o_text);
+            const circle_text = stringFormatter(clean(box.querySelector(".maker_name a")));
+            const cover = itemCover(id, box);
+            const cv = box.querySelector(".author");
+            const cvText = cv ? stringFormatter(getMultipleDataToList(cv)) : "";
+
+            const node_list = [
+                newCopyButton(id), newLine(),
+                newCoverDownload(id, cover), newSeparate(), newCopyButton(cover || "no cover", "Cover(Url)"), newLine(),
+                newCopyButton(title_o_text, "Original"), newSeparate(),
+                newCopyButton(title_f_text, "Formatted"), newLine(),
+                newCopyButton(circle_text, "Circle"),
+            ];
+            if (title_o_text === title_f_text) node_list.splice(5, 2);
+            if (cvText) node_list.push(newSeparate(), newCopyButton(cvText, "CV/Author"));
+
+            const newbox = appendAll(document.createElement("dd"), node_list);
+            newbox.className = "dtr_row_box";
+
+            const price = box.querySelector(".work_price_wrap");
+            if (price) price.insertAdjacentElement("beforebegin", newbox);
+            else box.appendChild(newbox);
+        });
+    }
+
+    function getMultipleDataToList(pos, type = "a") {
+        const list = qsa(type, pos).map(e => clean(e)).filter(Boolean);
+        return list.join(setting_sep);
+    }
+
+    function setRefreshPage() {
+        // The show-type switch is client side now; re-run after it settles.
+        qsa(".display_normal, .display_block").forEach(ele => ele.addEventListener("click", () => {
+            setTimeout(() => { try { searchHandler(); } catch (e) { warn(e); } }, 1500);
+        }));
+    }
+
+    function addSortButton() {
+        const classname = "reSortByID";
+        if (qs(`.${classname}`)) return;
+        const pos = qs(".sort_box .status_select") || qs(".sort_box");
+        if (!pos) return;
+
+        let ele = document.createElement("div");
+        ele.textContent = "SortByID:";
+        ele.style = "margin: 8px;";
+        pos.appendChild(ele);
+
+        ele = newButton("Descent", () => sortByID(true));
+        ele.className = classname;
+        pos.appendChild(ele);
+
+        ele = newButton("Ascent", () => sortByID());
+        ele.className = classname;
+        pos.appendChild(ele);
+
+        ele = document.createElement("div");
+        ele.textContent = "SortByType:";
+        ele.style = "margin: 8px;";
+        pos.appendChild(ele);
+
+        ele = newButton("Descent", () => sortByType(true));
+        ele.className = classname;
+        pos.appendChild(ele);
+
+        ele = newButton("Ascent", () => sortByType());
+        ele.className = classname;
+        pos.appendChild(ele);
+    }
+
+    function sortContainer(sample) {
+        if (!sample) return null;
+        if (sample.tagName === "TR") {
+            const table = sample.closest("table");
+            return (table && table.tBodies[0]) || sample.parentNode;
+        }
+        const ul = sample.closest("ul");
+        return ul || sample.parentNode;
+    }
+
+    function entries() {
+        const rows = qsa("tr[data-list_item_product_id]");
+        if (rows.length) return rows;
+        return qsa("li[data-list_item_product_id]");
+    }
+
+    function sortByID(descent = false) {
+        const all = entries();
+        if (!all.length) return;
+        const pos = sortContainer(all[0]);
+        if (!pos) return;
+        const list = all.map((el, i) => ({
+            el,
+            id: num(itemId(el).replace(/^[A-Za-z]+/, "")),
+            i,
+        }));
+        list.sort((a, b) => (a.id - b.id) || (a.i - b.i));
+        if (descent) list.reverse();
+        list.forEach(o => pos.appendChild(o.el));
+        debug_msg("sorted by id", descent);
+    }
+
+    function sortByType(descent = false) {
+        const all = entries();
+        if (!all.length) return;
+        const pos = sortContainer(all[0]);
+        if (!pos) return;
+        const list = all.map((el, i) => {
+            const cat = el.querySelector(".work_category");
+            let type = "_unknown";
+            if (cat && cat.classList.length) type = Array.from(cat.classList).filter(c => /^type_/.test(c)).pop() || "_unknown";
+            return { el, type, i };
+        });
+        list.sort((a, b) => String(a.type).localeCompare(String(b.type)) || (a.i - b.i));
+        if (descent) list.reverse();
+        list.forEach(o => pos.appendChild(o.el));
+        debug_msg("sorted by type", descent);
+    }
+
+    //----------------------------------------------------- announce (wishlist) page
+    function wait_for_fav(max_retry = 10) {
+        const list = qs(".n_worklist");
+        if (!list) return debug_msg("announce: list not found");
+        const hasCount = () => qsa(".n_worklist_item").some(item => /\d/.test(text(item.querySelector(".work_sales_info"))));
+        const step = () => {
+            if (hasCount() || max_retry <= 0) return setTimeout(sort_ann_list, 300);
+            max_retry--;
+            setTimeout(step, 700);
+        };
+        step();
+    }
+
+    function sort_ann_list() {
+        const container = qs(".n_worklist");
+        if (!container) return;
+        const items = qsa(".n_worklist_item", container);
+        if (!items.length) return;
+
+        let withCount = 0;
+        const data = items.map((i, index) => {
+            const likesEl = i.querySelector(".work_sales_info");
+            const digits = (text(likesEl).match(/\d[\d,]*/) || [""])[0].replace(/,/g, "");
+            if (digits) withCount++;
+            const type = i.querySelector(".work_category");
+            return {
+                item: i,
+                index,
+                likes: digits ? parseInt(digits, 10) : 0,
+                type: type && type.classList.length
+                    ? (Array.from(type.classList).filter(c => /^type_/.test(c)).pop() || "_unknown")
+                    : "_unknown",
+            };
+        });
+
+        if (withCount === 0) {
+            debug_msg("announce: wishlist counts unavailable, sorting by type only");
+        } else {
+            data.sort((a, b) => (b.likes - a.likes) || (a.index - b.index));
+        }
+        data.sort((a, b) => String(a.type).localeCompare(String(b.type)) || (a.index - b.index));
+        data.forEach(i => container.appendChild(i.item));
+    }
+
+    //----------------------------------------------------- track list
+    function descriptionBlocks() {
+        const inner = qs(".c-productInfo__inner");
+        if (inner) {
+            const blocks = qsa(".c-productContent__text", inner);
+            if (blocks.length) return blocks;
+        }
+        const legacy = qs(".work_parts_container");
+        return legacy ? [legacy] : [];
+    }
+
+    function descriptionLines() {
+        const blocks = descriptionBlocks();
+        const lines = [];
+        blocks.forEach(block => {
+            const html = block.innerHTML || "";
+            const parts = html.split(/<br\s*\/?>/i);
+            parts.forEach(part => {
+                const div = document.createElement("div");
+                div.innerHTML = part;
+                const t = (div.textContent || "").replace(reg_muti_blank, " ").trim();
+                if (t) lines.push(t);
+            });
+        });
+        return lines;
+    }
+
+    function addTracklistIfAny() {
+        const lines = descriptionLines();
+        if (!lines.length) return;
+        const results = extractTrackListFromText(lines);
+        if (!results || !results.length) return;
+        // On audio works a two line list is normal. Elsewhere the description is
+        // full of numbered prose ("HCG13種", "アニメ14種") that trivially looks
+        // like a track list, so ask for a clearly numbered block instead.
+        const minTracks = isAudioWork() ? 2 : 5;
+        const usable = results.filter(r => r.length >= minTracks);
+        if (!usable.length) return debug_msg(`track list: nothing convincing (need ${minTracks}+ lines)`);
+        usable.reverse().forEach((result, index) => {
+            try { addTracklist(result, "Extract from article (Less accurate. Can't get the track that has no number.)", index); }
+            catch (e) { warn(e); }
+        });
+    }
+
+    function isAudioWork() {
+        const type = `${formatted_data.type} ${formatted_data.tags}`;
+        if (/銉溿偆銈箌ASMR|闊冲０|銈兗銉囥偅銈獆銈点偊銉炽儔|銉熴儱銉笺偢銉冦偗|Voice|Audio|Sound|Music|Drama/i.test(type)) return true;
+        const wt = qs("a[href*='/work_type/']");
+        const code = wt && (wt.getAttribute("href") || "");
+        return /work_type\/(SOU|MUS|AMT)/.test(code);
+    }
+
+    function addTracklist(list, from, index = 0) {
+        let textlist = removeExcessInTrackList(list);
+        if (!textlist.length || textlist.some(line => line === "")) return debug_msg("found empty line, abort");
+        if (textlist.every(line => /^\d/.test(line))) {
+            textlist = textlist.sort((a, b) =>
+                a.localeCompare(b, navigator.languages && navigator.languages[0] || navigator.language || "ja", { numeric: true }));
+        }
+        textlist = textlist.map((line, i) => `${i + 1}. ${line}`);
+
+        const row_count = textlist.length;
+        const maxlength = Math.max(...textlist.map(t => trueLength(t)));
+        const joined = textlist.join("\n");
+        const hash = hashSync(joined);
+        if (qs(`[hash="${hash}"]`)) return debug_msg(`duplicate track list [${hash}], skipped`);
+
+        const box = document.createElement("div");
+        box.className = "dtr_tracklist";
+        box.setAttribute("hash", hash);
+
+        const textbox = document.createElement("textarea");
+        textbox.id = `dtr_tracklist${index}`;
+        textbox.rows = Math.min(row_count + 1, 40);
+        textbox.cols = Math.min(maxlength, 120);
+        textbox.value = joined;
+
+        const copyall = newButton("Copy", () => copyText(joined));
+        const span = newSpan(from);
+        if (from !== "Official") span.className = "dtr_setting_w_text";
+
+        const pos = qs(".c-productInfo__inner") || qs(".p-work__main") || qs("#work_right_inner");
+        if (!pos) return;
+        pos.insertAdjacentElement("afterbegin", box);
+        appendAll(box, [textbox, newLine(), copyall, newLine(), span]);
+    }
+
+    function trueLength(string = "") {
+        let length = 0;
+        [...string].forEach(char => { length += /[\w\s_]/.test(char) ? 1 : 2; });
+        return length;
+    }
+
+    function hashSync(string) {
+        let h = 0x811c9dc5;
+        for (let i = 0; i < string.length; i++) {
+            h ^= string.charCodeAt(i);
+            h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+        }
+        return h.toString(16);
+    }
+
+    function removeExcessInTrackList(list = [], no_index = false) {
+        if (!list) return [];
+        const reglist = [reg_time, reg_text_start, reg_non_word_at_start, reg_text_start];
+        let new_list = doRegList(list, reglist, no_index);
+        const have2index = /\d+\D+(?=\d+)/;
+        if (new_list.length && new_list.every(line => line.match(have2index))) {
+            new_list = doRegList(new_list, [have2index], no_index);
+        }
+        return new_list;
+
+        function doRegList(_datalist, _reglist = [], _no_index = false) {
+            const _new_list = [];
+            const _reg_total = /绶廩^鏅傞枔]*鏅傞枔/;
+            _datalist.forEach(_line => {
+                let _new_line = _line;
+                _reglist.forEach(reg => { _new_line = _new_line.replace(reg, "").trim(); });
+                _new_line = removeBracket(_new_line);
+                _new_line = _new_line.replace(reg_muti_blank, " ").trim();
+                if (_no_index) _new_line = _new_line.replace(reg_muti_blank, "").replace(/^\d+/, "").trim();
+                if (!_line.match(_reg_total)) _new_list.push(_new_line);
+            });
+            return _new_list;
+        }
+
+        function removeBracket(t = "") {
+            if (!t) return t;
+            let index = container_start.indexOf(t[0]);
+            if (index !== -1) {
+                if (container_end[index] === t[t.length - 1]) t = t.slice(1, t.length - 1).trim();
+                else if (!t.includes(container_end[index])) t = t.slice(1).trim();
+            } else {
+                index = container_end.indexOf(t[t.length - 1]);
+                if (index !== -1 && !t.includes(container_start[index])) t = t.slice(0, t.length - 1).trim();
+            }
+            return t;
+        }
+    }
+
+    function extractTrackListFromText(lines) {
+        if (!lines || !lines.length) return false;
+        const reg_number = /[\d１２３４５６７８９０]+/;
+        const newtext = lines.map(line => shiftCode(line)).filter(Boolean);
+        if (!newtext.length) return false;
+
+        const reg_prefix = /^\D+(?=\d+)/;
+        const reg_suffix = /(?<=\d)\D/;
+        const reg_exclude = /https*:\/\/|総再生|総時間|合計/;
+        const reg_age = /[rR]\-*\d+/g;
+
+        const extract = [];
+        newtext.forEach((line, index) => {
+            const t = line.replace(reg_age, "").replace(reg_non_track2, "").replace(reg_time, "");
+            if (reg_exclude.test(t)) return;
+            const mine = t.match(reg_number);
+            if (!mine) return;
+            const prefix = t.match(reg_prefix);
+            const suffix = t.match(reg_suffix);
+            extract.push({
+                number: parseInt(mine[0], 10),
+                text: t,
+                o_index: index,
+                prefix: prefix ? prefix[0] : "_no_prefix_",
+                suffix: suffix ? suffix[0] : "_no_suffix_",
+            });
+        });
+        if (!extract.length) return false;
+
+        const extract_result = [];
+        const pushSequence = () => {
+            let run = [];
+            let last = null;
+            extract.forEach(o => {
+                if (last !== null && o.number === last + 1) {
+                    run.push(o.text);
+                } else {
+                    if (run.length > 1) extract_result.push(run);
+                    run = [o.text];
+                }
+                last = o.number;
+            });
+            if (run.length > 1) extract_result.push(run);
+        };
+        pushSequence();
+
+        // also allow "1." style continuous groups by prefix grouping
+        const groups = new Map();
+        extract.forEach(o => {
+            const key = `${o.prefix}|${o.suffix}`;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(o);
+        });
+        groups.forEach(group => {
+            if (group.length < 2) return;
+            const sorted = group.slice().sort((a, b) => a.number - b.number);
+            const ok = sorted.every((o, i) => i === 0 || o.number === sorted[i - 1].number + 1);
+            if (ok) {
+                const texts = sorted.map(o => o.text);
+                const dup = extract_result.some(r => r.length === texts.length && r.every((t, i) => t === texts[i]));
+                if (!dup && texts.length > 1) extract_result.push(texts);
+            }
+        });
+
+        const cleaned = [];
+        extract_result.forEach(result => {
+            const check = removeExcessInTrackList(result, true);
+            if (check.some(line => line === "")) return;
+            cleaned.push(check);
+        });
+        if (!cleaned.length) return false;
+        return cleaned.sort((a, b) => b.length - a.length);
+    }
+
+    function shiftCode(string = "") {
+        const reg_fullwidth_code = /[\uFF01-\uFF63]/g;
+        return string
+            .replace(reg_fullwidth_code, m => String.fromCharCode(m.charCodeAt(0) - 0xFEE0))
+            .replace(reg_muti_blank, " ")
+            .trim();
+    }
+
+    //----------------------------------------------------- floor switching links
+    function fix_switch_link() {
+        try {
+            const path = location.pathname;
+            const m = path.match(/^\/([a-z]+)(\/.*)?$/);
+            if (!m || !m[2] || m[2].length < 2) return;
+            const currentPath = m[2];
+            const links = qsa("nav.floor-nav .nav-floor-item a[href], .floorNavLink-item a[href], .floorTab-item a[href]");
+            links.forEach(link => {
+                const href = link.getAttribute("href");
+                if (!href || href.startsWith("http") || href === "#" || href === "/") return;
+                if (link.dataset.dtrFixed) return;
+                const mm = href.match(/^\/([a-z]+)\/?$/);
+                if (!mm) return;
+                if (mm[1] === m[1]) return;
+                link.setAttribute("href", `/${mm[1]}${currentPath}`);
+                link.dataset.dtrFixed = "1";
+            });
+        } catch (e) { /* cosmetic only */ }
+    }
+
+    //----------------------------------------------------- shared UI helpers
+    function appendAll(node, nodeList) {
+        nodeList.forEach(e => e && node.appendChild(e));
+        return node;
+    }
+
+    function copyText(t) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                return navigator.clipboard.writeText(t);
+            }
+        } catch (e) { /* fall through */ }
+        try {
+            const ta = document.createElement("textarea");
+            ta.value = t;
+            ta.style = "position:fixed;top:-1000px;";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+        } catch (e) { warn(e); }
+    }
+
+    function newCopyButton(copytext, btext = "") {
+        const button = newButton(btext === "" ? copytext : btext, () => copyText(copytext));
+        button.title = copytext;
+        button.dataset.dtrCopy = copytext;
+        return button;
+    }
+
+    function newCoverDownload(id, url) {
+        const b = newButton("Cover(DL)", () => {
+            const target = url || coverUrl(id);
+            if (!target) return;
+            const rq = new XMLHttpRequest();
+            rq.open("GET", target, true);
+            rq.responseType = "blob";
+            rq.onload = () => {
+                try {
+                    const file_url = window.URL.createObjectURL(rq.response);
+                    let a = document.querySelector("#dtr_img_dl_url");
+                    if (!a) {
+                        a = document.createElement("a");
+                        a.id = "dtr_img_dl_url";
+                        document.body.insertAdjacentElement("afterbegin", a);
+                    }
+                    a.href = file_url;
+                    a.download = (target.match(/[A-Za-z]{2}\d+[^\/]*\.(?:jpg|png|webp)/i) || [`${id}_img_main.jpg`])[0];
+                    a.click();
+                    window.URL.revokeObjectURL(file_url);
+                } catch (e) { warn(e); }
+            };
+            try { rq.send(); } catch (e) { warn(e); }
+        });
+        b.id = "dtr_cover_dl";
+        return b;
+    }
+
+    function newButton(btext, onclick) {
+        const button = document.createElement("button");
+        button.textContent = btext;
+        button.onclick = onclick;
+        return button;
+    }
+
+    function newDataButton(btext, format_string) {
+        return newButton(btext, () => updateSettingString("format_title_setting", format_string));
     }
 
     function updateSettingString(id, format_string) {
-        let textarea = document.getElementById(id);
-        let list = [
-            "year",
-            "Year",
-            "month",
-            "day",
-        ];
-        let o = textarea.value;
+        const textarea = document.getElementById(id);
+        if (!textarea) return;
+        const list = ["year", "Year", "month", "day"];
+        const o = textarea.value;
         if (list.some(s => format_string.includes(s)) && list.some(s => o.endsWith(`%${s}%`))) {
             textarea.value += format_string;
         } else {
@@ -940,595 +1436,101 @@
         textarea.value = textarea.value.trim();
     }
 
-    function productHandler() {
-        getData();
-        console.time(productHandler.name);
-        //------------------------------------------------------
-        let pos = document.querySelector("#work_name");
-        pos.innerHTML = `<div style="${setting_show_ot ? '' : 'display:none;'} user-select: text;">${pos.innerText}</div>`;
-
-        let id = formatted_data.id;
-        let title_o = formatted_data.title_original;
-        let title_f = formatted_data.title_formatted;
-        let title_id_c = parseFormatString(setting_format);
-        let title_id_o = `${id} ${title_o}`;
-        let title_id_f = `${id} ${title_f}`;
-        let notSame_o_c = Boolean(title_id_o != title_id_c);
-        let notSame_f_c_o = Boolean(title_id_f != title_id_c && title_id_f != title_id_o);
-        //------------------------------------------------------
-        // Cover url
-        let span_cover = newSpan(newCoverUrl(id), "");
-        span_cover.style = "user-select: text;";
-        pos.append(span_cover);
-        appendNewLine(pos);
-        //------------------------------------------------------
-        // ID + original title
-        if (notSame_o_c && setting_show_ot) {
-            let span = newSpan(title_id_o, "");
-            span.style = "user-select: text;";
-            pos.append(span);
-            appendNewLine(pos);
-        }
-        //------------------------------------------------------
-        // ID + formatted title
-        if (notSame_f_c_o && setting_show_ft) {
-            let span = newSpan(title_id_f, "");
-            span.style = "user-select: text;";
-            pos.append(span);
-            appendNewLine(pos);
-        }
-        //------------------------------------------------------
-        // custom title
-        let span = newSpan(title_id_c, "");
-        span.style = "user-select: text;";
-        span.id = "format_title_custom_span";
-        pos.append(span);
-        appendNewLine(pos);
-        //------------------------------------------------------
-        // add copy ID button
-        pos.append(newCopyButton(id));
-        pos.append(newSeparate());
-        //------------------------------------------------------
-        // add download cover
-        pos.append(newCoverDownload(id));
-        pos.append(newSeparate());
-        //------------------------------------------------------
-        // add copy cover url
-        pos.append(newCopyButton(newCoverUrl(id), "Cover(Url)"));
-        pos.append(newSeparate());
-        //------------------------------------------------------
-        // add copy custom format button
-        let custom_button = newCopyButton(title_id_c, "CustomTitle");
-        custom_button.id = "format_title_custom_button";
-        pos.append(custom_button);
-        //------------------------------------------------------   
-        // add copy Original / ID+Original button
-        if (notSame_o_c && setting_show_ot) {
-            pos.append(newSeparate());
-            pos.append(newCopyButton(title_o, "Original"));
-            pos.append(newCopyButton(title_id_o, "ID+Original"));
-        }
-        //------------------------------------------------------
-        // add copy Formatted / ID+Formatted button
-        if (notSame_f_c_o && setting_show_ft) {
-            pos.append(newSeparate());
-            pos.append(newCopyButton(title_f, "DefaultFormat"));
-            pos.append(newCopyButton(title_id_f, "ID+DefaultFormat"));
-        }
-
-        setting();
-
-        //------------------------------------------------------
-        // creat track list if any
-        let list = gettracklist();
-        if (list) {
-            addTracklist(list, "Official");
-        } else {
-            list = extractTrackListFromText();
-            let spantext = "Extract from article (Less accurate. Can't get the track that has no number.)";
-            if (list) list.reverse().forEach((result, index) => addTracklist(result, spantext, index));
-        }
-        //------------------------------------------------------
-        console.timeEnd(productHandler.name);
+    function newSpan(t = "", className = "dtr_textsize05") {
+        const span = document.createElement("span");
+        span.className = className;
+        span.textContent = t;
+        return span;
     }
 
-    function naturalSort(a, b) {
-        let setting = { numeric: false, ignorePunctuation: false };
-        return String(a).localeCompare(String(b), navigator.languages[0] || navigator.language, setting);
+    function newCheckbox(id, onclick) {
+        const ck = document.createElement("input");
+        ck.type = "checkbox";
+        ck.id = id;
+        ck.onclick = onclick;
+        return ck;
     }
 
-    function extractTrackListFromText() {
-        let raw_text = document.querySelector(".work_parts_container");
-        if (!raw_text) return false;
-        if (debug) console.groupCollapsed();
-        //------------------------------------------------------
-        let extract_result = [];
-        let reg_number = /[\d１２３４５６７８９０]+/;
-
-        // pre process
-        raw_text = raw_text.textContent.split("\n").filter(line => line.replace(reg_muti_blank, "") != "");
-        let newtext = [];
-        raw_text.forEach(line => { newtext.push(shiftCode(line)); });
-        //debug_msg("newtext", newtext);
-
-        // get all line with number & remove excess text
-        let reg_prefix = /^\D+(?=\d+)/;
-        let reg_suffix = /(?<=\d)\D/;
-        let reg_exclude = /https*:\/\/|総再生|総時間|合計/;
-        let reg_age = /[rR]\-*\d+/g;
-        let extract = [];
-        newtext.forEach((line, index) => {
-            let text = line.replace(reg_age, "").replace(reg_non_track2, "").replace(reg_time, "");
-            if (!text.match(reg_exclude)) {
-                let number = text.match(reg_number);
-                let prefix = text.match(reg_prefix);
-                let suffix = text.match(reg_suffix);
-                if (number) {
-                    extract.push({
-                        number: parseInt(number[0], 10),
-                        text: text,
-                        o_index: index,
-                        prefix: prefix ? prefix[0] : "_no_prefix_",
-                        suffix: suffix ? suffix[0] : "_no_suffix_",
-                    });
-                }
-            }
-        });
-        debug_msg("extract", extract);
-
-        if (extract.length == 0) return false;
-        // ======================================================================
-        // old extractor 
-        let track_list = [];
-        let offset = 1;
-        let not_add = 0;
-        let extract_copy = Object.assign([], extract);
-        let skip = 0;
-        for (let index = 1; index < extract_copy.length; index += offset) {
-            if (offset == -1) offset = 1;
-            debug_msg("");
-            let this_n = extract_copy[index].number;
-            let previous_n = extract_copy[index - offset].number;
-            debug_msg(`index:${index} | this_n:${this_n} | previous_n:${previous_n} | offset:${offset} | not_add:${not_add} | skip:${skip} | this:${extract[index].text}`);
-            if (skip != 0 && skip == index) {
-                skip = 0;
-                continue;
-            }
-            if (offset == 1) {
-                if (this_n == previous_n) {
-                    // see same number as previous, skip this one
-                    debug_msg(`skip | ${extract[index].text}`);
-                    continue;
-                } else if (this_n == previous_n + 1) {
-                    if (track_list.length == 0) {
-                        track_list.push(extract[index - 1].text);
-                        debug_msg(`add | ${extract[index - 1].text}`);
-                    }
-                    track_list.push(extract[index].text);
-                    debug_msg(`add | ${extract[index].text}`);
-                    not_add = 0;
-                    continue;
-                } else if (index >= 2) {
-                    if (this_n == extract[index - 2].number + 1) {
-                        offset = 2;
-                        if (track_list.length == 0) {
-                            track_list.push(extract[index - 2].text);
-                            debug_msg(`add | ${extract[index - 2].text}`);
-                        }
-                        track_list.push(extract[index].text);
-                        debug_msg(`add | ${extract[index].text}, offset: 2`);
-                        not_add = 0;
-                        continue;
-                    }
-                }
-            } else if (offset == 2) {
-                if (this_n == previous_n) {
-                    // see same number as previous, skip this one
-                    debug_msg(`skip | ${extract[index].text}`);
-                    continue;
-                } else if (this_n == previous_n + 1) {
-                    track_list.push(extract[index].text);
-                    debug_msg(`add | ${extract[index].text}`);
-                    not_add = 0;
-                    continue;
-                } else if (this_n == extract[index - 1].number + 1) {
-                    offset = -1;
-                    skip = index;
-                    track_list.push(extract[index].text);
-                    debug_msg(`add | ${extract[index].text}, offset: 1`);
-                    not_add = 0;
-                    continue;
-                }
-            }
-            not_add++;
-            if (not_add > 1 || this_n == 1) {
-                if (track_list.length > 0) extract_result.push(track_list);
-                track_list = [];
-                not_add = 0;
-                debug_msg("_____reset_____");
-            }
-        }
-        if (track_list.length > 0) extract_result.push(track_list);
-        debug_data("extractor 1\n" +
-            "======================================================================\n" +
-            "extractor 2");
-        function remove_non_track(list = []) {
-            let new_list = Object.assign([], list);
-            let reglist = [
-                reg_time,
-                reg_non_track,
-            ];
-            let reg_total = /総[^時間]*時間/;
-            new_list = new_list.filter(o => {
-                let clean_text = o.text;
-                reglist.forEach(reg => clean_text = clean_text.replace(reg, ""));
-                if (clean_text.match(reg_number) && !clean_text.match(reg_total)) {
-                    return true;
-                } else {
-                    debug_msg(`remove "${o.text}"`);
-                    return false;
-                }
-            });
-            debug_msg("remove_non_track", Object.assign([], new_list));
-            return new_list;
-        }
-
-        function remove_single_track(list = []) {
-            let new_list = Object.assign([], list);
-            let no_single = [];
-            let tmp = [];
-            while (new_list.length > 0) {
-                let o = new_list.shift();
-                if (tmp.length == 0 || tmp[0].number == o.number - 1) {
-                    tmp.unshift(o);
-                } else {
-                    if (tmp.length > 1) tmp.reverse().forEach(x => no_single.push(x));
-                    tmp = [o];
-                }
-            }
-            if (tmp.length > 1) tmp.reverse().forEach(x => no_single.push(x));
-            new_list = no_single.reverse();
-            debug_msg("remove_single_track", Object.assign([], new_list));
-            return new_list;
-        }
-
-        function match_index2title(list = []) {
-            let new_list = Object.assign([], list);
-            let match_list = {};
-            new_list.forEach(o => {
-                if (!match_list[o.number]) {
-                    match_list[o.number] = [o.text];
-                } else {
-                    match_list[o.number].push(o.text);
-                }
-            });
-            debug_msg("match_index2title", Object.assign({}, match_list));
-            return match_list;
-        }
-
-        function remove_non_continuous(obj = {}) {
-            let match_list = Object.assign({}, obj);
-            let pre_index = false;
-            for (let index in match_list) {
-                let i = parseInt(index, 10);
-                if (!pre_index || i == pre_index + 1) {
-                    pre_index = i;
-                } else {
-                    debug_msg(`remove "${match_list[index]}"`);
-                    delete match_list[index];
-                }
-            }
-            debug_msg("remove_non_continuous", Object.assign({}, match_list));
-            return match_list;
-        }
-
-        function regroup_by_index(obj = {}, start = 1) {
-            let match_list = Object.assign({}, obj);
-            let new_list = Array.from(match_list[start], x => []);
-            for (let index in new_list) {
-                for (let key in match_list) {
-                    new_list[index] = new_list[index].concat(match_list[key]);
-                }
-            }
-            debug_msg("re-group by index", Object.assign([], new_list));
-            return new_list.length > 0 ? new_list : false;
-        }
-
-        function group_by_key(list = [], key = "") {
-            let copy = Object.assign([], list);
-            let tmp = {};
-            copy.forEach(o => {
-                if (!tmp[o[key]]) {
-                    tmp[o[key]] = [o];
-                } else {
-                    tmp[o[key]].push(o);
-                }
-            });
-            copy = tmp;
-            for (let i in tmp) { // remove group that list.length < 2
-                if (tmp[i].length < 2) delete tmp[i];
-            }
-            debug_msg(`group by key[${key}]`, Object.assign({}, copy));
-            return copy;
-        }
-
-        extract_copy = Object.assign([], extract);
-        extract_copy = extract_copy.sort((a, b) => naturalSort(a.text, b.text));
-        debug_msg("pre-sort by text", Object.assign([], extract_copy));
-        //extract_copy = remove_non_track(extract_copy);
-        //extract_copy = remove_single_track(extract_copy);
-        let group_prefix = group_by_key(extract_copy, "prefix");
-        for (let prefix in group_prefix) {
-            debug_msg(`group [${prefix}]`);
-            let group = group_prefix[prefix];
-            let match_list = match_index2title(group);
-            //match_list = remove_non_continuous(match_list);
-            if (match_list[0]) {
-                match_list = regroup_by_index(match_list, 0);
-                if (match_list) match_list.forEach(list => extract_result.push(list));
-            } else if (match_list[1]) {
-                match_list = regroup_by_index(match_list, 1);
-                if (match_list) match_list.forEach(list => extract_result.push(list));
-            }
-        }
-
-        let group_suffix = group_by_key(extract_copy, "suffix");
-        for (let suffix in group_suffix) {
-            debug_msg(`group [${suffix}]`);
-            let group = group_suffix[suffix];
-            let match_list = match_index2title(group);
-            if (match_list[0]) {
-                match_list = regroup_by_index(match_list, 0);
-                if (match_list) match_list.forEach(list => extract_result.push(list));
-            } else if (match_list[1]) {
-                match_list = regroup_by_index(match_list, 1);
-                if (match_list) match_list.forEach(list => extract_result.push(list));
-            }
-        }
-        if (debug) console.groupEnd();
-        //------------------------------------------------------
-        if (debug) console.groupCollapsed();
-        debug_msg("extract_result | ", extract_result);
-        if (extract_result.length == 0) return false;
-        extract_result.forEach((result, result_index) => {
-            let check_list = removeExcessInTrackList(result, true);
-            debug_msg("====================");
-            debug_msg("check_list", check_list);
-            if (check_list.some(line => line == "")) {
-                debug_msg(`check_list is empty, try to extract from offset line`);
-                let extract_from = [];
-                result.forEach(track => {
-                    let original = extract.find(ex => ex.text == track);
-                    if (original) extract_from.push(original.o_index);
-                });
-                if (extract_from.length == result.length) {
-                    let search_title = [];
-                    let offset = 0;
-                    while (offset < max_depth) {
-                        offset++;
-                        extract_from.forEach(o_index => search_title.push(newtext[o_index + offset]));
-                        if (search_title.some(t => result.indexOf(t) != -1)) {
-                            debug_msg("some offset title already in original list, list overlapped, abort");
-                            break;
-                        } else if (search_title.length == extract_from.length) {
-                            let newlist = [];
-                            search_title.forEach((st, st_index) => { newlist.push(result[st_index] + st); });
-                            debug_msg("found newlist | ", search_title);
-                            extract_result[result_index] = newlist;
-                            break;
-                        } else if (search_title.length != extract_from.length) {
-                            debug_msg("2 list have different length, abort");
-                            break;
-                        }
-                    }
-                }
-            } else {
-                debug_msg("pass");
-            }
-        });
-        if (debug) console.groupEnd();
-        return extract_result.length > 0 ? extract_result.sort((a, b) => b.length - a.length) : false;
-    }
-
-    function shiftCode(string = "") {
-        let reg_fullwidth_code = /[\uFF01-\uFF63]/g;
-        return string.replace(reg_fullwidth_code, match => String.fromCharCode(match.charCodeAt(0) - 0xFEE0)).replace(reg_muti_blank, " ").trim();
-    }
-
-    function removeExcessInTrackList(list = [], no_index = false) {
-        if (!list) return false;
-        let reglist = [
-            reg_time,
-            reg_text_start,
-            reg_non_word_at_start,
-            reg_text_start,
-        ];
-        debug_msg(removeExcessInTrackList.name);
-        let new_list = doRegList(list, reglist, no_index);
-        let have2index = /\d+\D+(?=\d+)/;
-        if (new_list.every(line => line.match(have2index))) {
-            debug_data("\n<<<2nd pass>>>\n\n");
-            new_list = doRegList(new_list, [have2index], no_index);
-        }
-        return new_list;
-
-        function doRegList(_datalist, _reglist = [], _no_index = false) {
-            let _new_list = [];
-            let _reg_total = /総[^時間]*時間/;
-            //debug_msg("reglist", _reglist);
-            debug_msg("list", _datalist);
-            _datalist.forEach(_line => {
-                let _new_line = _line;
-                _reglist.forEach(reg => {
-                    _new_line = _new_line.replace(reg, "").trim();
-                    //debug_msg(`"${_new_line}" by reg [${reg}]`);
-                });
-                _new_line = removeBracket(_new_line);
-                _new_line = _new_line.replace(reg_muti_blank, " ").trim();
-                if (_no_index) {
-                    _new_line = _new_line.replace(reg_muti_blank, "").replace(/^\d+/, "").trim();
-                }
-                if (!_line.match(_reg_total)) _new_list.push(_new_line);
-            });
-            debug_msg("after reglist", _new_list);
-            return _new_list;
-        }
-
-        function removeBracket(t = "") {
-            let index = container_start.indexOf(t[0]);
-            if (index != -1) {
-                if (container_end[index] == t[t.length - 1]) {
-                    // found start & end
-                    t = t.slice(1, t.length - 1).trim();
-                    debug_msg(`remove container:"${t}"`);
-                } else if (!t.includes(container_end[index])) {
-                    // found start but no end
-                    t = t.slice(1).trim();
-                    debug_msg(`remove start:"${t}"`);
-                }
-            } else {
-                index = container_end.indexOf(t[t.length - 1]);
-                if (index != -1) {
-                    if (!t.includes(container_start[index])) {
-                        // found end but no start
-                        t = t.slice(0, t.length - 1).trim();
-                        debug_msg(`remove end:"${t}"`);
-                    }
-                }
-            }
-            return t;
-        }
-    }
-
-    async function SHA(text = "") {
-        const msgUint8 = new TextEncoder().encode(text);                              // encode as (utf-8) Uint8Array
-        const hashBuffer = await crypto.subtle.digest('SHA-1', msgUint8);             // hash the message SHA-1/256/384/512
-        const hashArray = Array.from(new Uint8Array(hashBuffer));                     // convert buffer to byte array
-        const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join(''); // convert bytes to hex string
-        return hashHex;
-    }
-
-    async function addTracklist(list, from, index = 0) {
-        debug_msg("====================");
-        let textlist = removeExcessInTrackList(list);
-        if (textlist.some(line => line == "")) return debug_msg("found empty line, abort");
-        if (textlist.every(line => line.match(/^\d+/))) {
-            textlist = textlist.sort((a, b) =>
-                a.localeCompare(b,
-                    navigator.languages[0] || navigator.language, {
-                    numeric: true,
-                })
-            );
-        }
-        textlist = textlist.map((line, index) => `${index + 1}. ${line}`);
-        debug_msg("final | ", textlist);
-
-        let row_count = textlist.length;
-        let maxlength = Math.max(...textlist.map(t => getTrueLength(t)));
-
-        textlist = textlist.join("\n");
-
-        let hash = await SHA(textlist);
-        let duplicate = document.querySelector(`[hash="${hash}"]`);
-
-        if (duplicate) return debug_msg(`found duplicate[${hash}], abort`);
-
-        let box = document.createElement("div");
-        box.className = "dtr_tracklist";
-        box.setAttribute("hash", hash);
-
-        let textbox = document.createElement("textarea");
-        textbox.id = `dtr_tracklist${index}`;
-        textbox.rows = row_count + 1;
-        textbox.cols = maxlength;
-        textbox.value = textlist;
-
-        let copyall = document.createElement("button");
-        copyall.textContent = "Copy";
-        copyall.onclick = () => { navigator.clipboard.writeText(document.getElementById(`dtr_tracklist${index}`).value); };
-
-        let span = newSpan(from);
-        if (from != "Official") span.className = "dtr_setting_w_text";
-
-        let pos = document.querySelector("[itemprop='description']");
-        pos.insertAdjacentElement("afterbegin", box);
-        appendAll(box, [textbox, newLine(), copyall, newLine(), span,]);
-
-        function getTrueLength(string = "") {
-            let length = 0;
-            [...string].forEach(char => { length += char.match(/[\w\s_]/) ? 1 : 2; });
-            return length;
-        }
-    }
-
-    function gettracklist() {
-        let list = document.querySelector(".work_tracklist");
-        if (!list) return false;
-        list = list.querySelectorAll(".work_tracklist_item");
-        if (!list) return false;
-
-        let tracklist = [];
-        list.forEach(ele => {
-            let title = ele.querySelector(".title").textContent;
-            if (title) tracklist.push(title);
-        });
-
-        debug_msg("Official list | ", tracklist);
-        return tracklist;
+    function newLable(forid = "", t = "", className = "dtr_textsize05") {
+        const label = document.createElement("label");
+        label.className = className;
+        label.htmlFor = forid;
+        label.textContent = t;
+        return label;
     }
 
     function appendNewLine(ele) {
         ele.appendChild(document.createElement("br"));
     }
 
-    function newLine() {
-        return document.createElement("br");
-    }
-
-    function newSeparate() {
-        return newSpan(` / `);
-    }
-
-    function newButton(btext, onclick) {
-        let button = document.createElement("button");
-        button.innerHTML = btext;
-        button.onclick = onclick;
-        return button;
-    }
-
-    function newDataButton(btext, format_string) {
-        return newButton(btext, () => {
-            updateSettingString("format_title_setting", format_string);
-        });
-    }
-
-    function newCopyButton(copytext, btext = "") {
-        return newButton(btext === "" ? copytext : btext, async () => {
-            await navigator.clipboard.writeText(copytext);
-        });
-    }
-
-    function newSpan(text = "", className = "dtr_textsize05") {
-        let span = document.createElement("span");
-        span.className = className;
-        span.textContent = text;
-        return span;
-    }
+    function newLine() { return document.createElement("br"); }
+    function newSeparate() { return newSpan(` / `); }
 
     function myCss() {
-        let s = document.createElement("style");
+        if (qs("style.myCssSheet")) return;
+        const s = document.createElement("style");
         s.className = "myCssSheet";
         document.head.appendChild(s);
         s.textContent = `
+            // 0.92 used 8px here, which is ~8px. Keep the compact intent but
+            // make it legible on a normal DPI screen.
             .dtr_textsize05 {
-                font-size: 0.5rem;
+                font-size: 12px;
                 vertical-align: middle;
             }
 
             .dtr_setting_box {
-                border: 0.2rem;
-                border-style: solid;
-                padding: 0.5rem;
+                border: 1px solid #ced4da;
+                border-radius: 3px;
+                padding: 8px 12px;
+                margin-top: 6px;
+                font-size: 13px;
+                line-height: 1.6;
+                background: #fff;
+            }
+
+            .dtr_setting_box button {
+                font-size: 12px;
+                line-height: 1.4;
+                padding: 2px 8px;
+                margin: 2px 2px;
+                border: 1px solid #ced4da;
+                border-radius: 3px;
+                background: #fff;
+                cursor: pointer;
+            }
+
+            .dtr_setting_box button:hover {
+                border-color: #d6336c;
+                color: #d6336c;
+                background: #fff5f7;
+            }
+
+            .dtr_setting_box textarea {
+                font-family: Consolas, "Courier New", monospace;
+                font-size: 12px;
+                line-height: 1.5;
+                padding: 4px 6px;
+                border: 1px solid #ced4da;
+                border-radius: 3px;
+                margin: 2px 0;
+                max-width: 100%;
+                box-sizing: border-box;
+            }
+
+            .dtr_setting_box textarea.dtr_max_width,
+            .dtr_setting_box #format_title_all_data {
+                width: 100%;
+            }
+
+            .dtr_setting_box #format_title_all_data {
+                min-height: 96px;
+                max-height: 320px;
+                resize: vertical;
+            }
+
+            .dtr_setting_box label {
+                margin-right: 6px;
             }
 
             .dtr_setting_w_text {
@@ -1545,23 +1547,143 @@
             }
 
             .dtr_setting_ck_box {
-                border: black 0.1rem solid;
+                border: black 2px solid;
                 width: max-content;
-                padding: 0.5rem;
+                padding: 8px;
             }
 
-            .dtr_tracklist{
+            .dtr_tracklist {
                 display: inline-grid;
-                margin: 1rem 1rem 2rem;
+                margin: 16px 16px 32px;
+            }
+
+            /* ---- title block -------------------------------------------------
+               Sizes are pinned with !important because dlsite ships very broad
+               rules (body{font-size:12px}, button{...}) and its CSS can load
+               after ours. */
+            .dtr_title_block {
+                display: block !important;
+                user-select: text;
+                font-size: 14px !important;
+                line-height: 1.75 !important;
+                margin: 12px 0 20px !important;
+                padding: 10px 14px !important;
+                border-left: 4px solid #d6336c !important;
+                background: #fbfbfb !important;
+                border-radius: 4px !important;
+                width: auto !important;
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+                font-family: "Yu Gothic UI", "Meiryo", system-ui, -apple-system, "Segoe UI", sans-serif !important;
+                color: #212529 !important;
+                word-break: break-word !important;
+                overflow-wrap: anywhere !important;
+            }
+
+            .dtr_title_block .dtr_row {
+                display: flex !important;
+                gap: 10px !important;
+                align-items: baseline !important;
+                flex-wrap: nowrap !important;
+            }
+
+            .dtr_title_block .dtr_row_label {
+                flex: 0 0 auto !important;
+                min-width: 4.5em !important;
+                color: #7b8794 !important;
+                font-size: 12px !important;
+                letter-spacing: 0.02em !important;
+                text-transform: uppercase !important;
+            }
+
+            .dtr_title_block .dtr_row_value {
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                font-size: 14px !important;
+                color: #212529 !important;
+                word-break: break-all !important;
+            }
+
+            .dtr_title_block .dtr_bar {
+                display: flex !important;
+                flex-wrap: wrap !important;
+                align-items: center !important;
+                gap: 5px !important;
+                margin-top: 8px !important;
+            }
+
+            .dtr_title_block .dtr_btn,
+            .dtr_title_block button {
+                font-size: 13px !important;
+                line-height: 1.5 !important;
+                padding: 3px 10px !important;
+                border: 1px solid #ced4da !important;
+                border-radius: 4px !important;
+                background: #fff !important;
+                color: #212529 !important;
+                cursor: pointer !important;
+                white-space: nowrap !important;
+                font-family: inherit !important;
+                margin: 0 !important;
+            }
+
+            .dtr_title_block .dtr_btn:hover,
+            .dtr_title_block button:hover {
+                border-color: #d6336c !important;
+                color: #d6336c !important;
+                background: #fff5f7 !important;
+            }
+
+            .dtr_title_block .dtr_sep {
+                color: #dee2e6 !important;
+                font-size: 12px !important;
+            }
+
+            /* copy buttons injected into the product spec table */
+            .dtr_spec_btn {
+                font-size: 11px !important;
+                line-height: 1.5 !important;
+                padding: 0 5px !important;
+                margin-right: 4px !important;
+                border: 1px solid #b7bed0 !important;
+                border-radius: 3px !important;
+                background: #fff !important;
+                color: #333 !important;
+                cursor: pointer !important;
+                vertical-align: middle !important;
+                font-family: inherit !important;
+                white-space: nowrap !important;
+                min-width: 34px !important;
+            }
+
+            .dtr_spec_btn:hover {
+                border-color: #d6336c !important;
+                color: #d6336c !important;
+                background: #fff5f7 !important;
+            }
+
+            .dtr_spec_group {
+                display: inline-flex !important;
+                gap: 4px !important;
+                margin-right: 6px !important;
+                vertical-align: middle !important;
+            }
+
+            .dtr_row_box button {
+                font-size: 11px;
+                line-height: 1.4;
+                padding: 2px 6px;
+                margin: 0 2px;
+                border: 1px solid #ced4da;
+                border-radius: 3px;
+                background: #fff;
+                cursor: pointer;
+            }
+
+            .dtr_row_box button:hover {
+                border-color: #d6336c;
+                color: #d6336c;
             }
         `;
-    }
-
-    function debug_msg(...any) {
-        if (debug) console.log(`[dlsite title reformat] `, ...any);
-    }
-
-    function debug_data(...any) {
-        if (debug) console.log(...any);
     }
 })();
