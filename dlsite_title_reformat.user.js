@@ -1,17 +1,35 @@
-﻿// ==UserScript==
+// ==UserScript==
 // @name         dlsite title reformat
 // @namespace    https://github.com/x94fujo6rpg/SomeTampermonkeyScripts
-// @version      0.93.4
+// @version      0.94.0
 // @description  remove title link / remove excess text / custom title format / click button to copy
 // @author       x94fujo6
 // @match        https://www.dlsite.com/*
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @updateURL    https://github.com/x94fujo6rpg/SomeTampermonkeyScripts/raw/master/dlsite_title_reformat.user.js
-// @downloadURL  https://github.com/x94fujo6rpg/SomeTampermonkeyScripts/raw/master/dlsite_title_reformat.user.js
+// @homepageURL  https://github.com/bearpool/SomeTampermonkeyScripts
+// @supportURL   https://github.com/bearpool/SomeTampermonkeyScripts
+// @updateURL    https://raw.githubusercontent.com/bearpool/SomeTampermonkeyScripts/fix/dlsite-title-reformat-2026/dlsite_title_reformat.user.js
+// @downloadURL  https://raw.githubusercontent.com/bearpool/SomeTampermonkeyScripts/fix/dlsite-title-reformat-2026/dlsite_title_reformat.user.js
 // ==/UserScript==
-﻿/* jshint esversion: 9 */
+/*
+    dlsite title reformat - continuation build
+
+    Original script (0.92) by x94fujo6:
+      https://greasyfork.org/scripts/416179-dlsite-title-reformat
+      https://github.com/x94fujo6rpg/SomeTampermonkeyScripts
+
+    That repository was archived on 2026-10-27 and DLsite replaced the
+    server-rendered product page with a Nuxt build, which broke the script.
+    This build keeps the original formatter, settings UI and GM keys, and only
+    rewrites the site adapters so existing installs keep their saved format.
+
+    @name and @namespace are unchanged on purpose: Tampermonkey treats them as
+    the script identity, so installing this replaces 0.92 in place instead of
+    sitting next to it.
+*/
+/* jshint esversion: 9 */
 // ---------------------------------------------------------------------------
 // v0.93 - adapt to DLsite's 2026 Nuxt-rendered pages
 //
@@ -29,7 +47,7 @@
     'use strict';
 
     const SCRIPT = '[dlsite title reformat]';
-    const VERSION = '0.93.4';
+    const VERSION = '0.94.0';
     const debug = /[?&]dtr_debug=1/.test(location.search);
 
     //----------------------------------------------------- settings (same keys as 0.92)
